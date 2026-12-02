@@ -79,19 +79,31 @@ async function changePlan(req: Request, staffId: string, body: Record<string, an
   if (!line?.id || !product) return bad("Stripe's copy of this autopay looks different than expected. Text Omar.", 409);
   const athlete = [a.first_name, a.last_name].filter(Boolean).join(" ");
 
-  await stripe("POST", `/v1/subscriptions/${s.id}`, {
-    "items[0][id]": line.id,
-    "items[0][price_data][currency]": "usd",
-    "items[0][price_data][product]": product,
-    "items[0][price_data][unit_amount]": String(item.amount_cents),
-    "items[0][price_data][recurring][interval]": "month",
-    proration_behavior: "none",
-    description: `${item.name} · ${athlete}`,
-    "metadata[plan_key]": item.key,
-  });
+  // Checkout makes each autopay's product INACTIVE (a product built inline never joins the catalog), and Stripe
+  // refuses a new price on an inactive product ("marked as inactive, and thus no new subscriptions can be
+  // create", Corey 12/1/2026: every plan change failed). So: switch it on, change the price, then rename it
+  // and switch it back off so Valor's product list in Stripe stays clean. A renewal never needs it active.
+  await stripe("POST", `/v1/products/${product}`, { active: "true" });
+  try {
+    await stripe("POST", `/v1/subscriptions/${s.id}`, {
+      "items[0][id]": line.id,
+      "items[0][price_data][currency]": "usd",
+      "items[0][price_data][product]": product,
+      "items[0][price_data][unit_amount]": String(item.amount_cents),
+      "items[0][price_data][recurring][interval]": "month",
+      proration_behavior: "none",
+      description: `${item.name} · ${athlete}`,
+      "metadata[plan_key]": item.key,
+    });
+  } catch (e) {
+    // nothing changed: put the product back the way Checkout left it, then report Stripe's reason as before
+    try { await stripe("POST", `/v1/products/${product}`, { active: "false" }); } catch (e2) { console.error("product switch-off after a failed change failed", (e2 as Error).message); }
+    throw e;
+  }
   // the product belongs to this one autopay (Checkout made it); its name is what the receipt says
   let receipt_name = true;
   try { await stripe("POST", `/v1/products/${product}`, { name: `Valor Sports Academy: ${item.name}` }); } catch (e) { receipt_name = false; console.error("product rename failed", (e as Error).message); }
+  try { await stripe("POST", `/v1/products/${product}`, { active: "false" }); } catch (e) { console.error("product switch-off failed (harmless: it only shows in Stripe's product list)", (e as Error).message); }
 
   const { error } = await admin.from("subscriptions").update({
     plan_key: item.key, plan_name: item.name, amount_cents: item.amount_cents, classes_per_month: item.classes ?? null, updated_at: new Date().toISOString(),

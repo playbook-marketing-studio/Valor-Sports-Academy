@@ -7,16 +7,27 @@ const fails: string[] = [];
 const check = (name: string, ok: boolean, got?: unknown) => { console.log((ok ? "ok   " : "FAIL ") + name + (ok ? "" : "  -> " + JSON.stringify(got)?.slice(0, 400))); if (!ok) fails.push(name); };
 // ── stand-in Stripe ──
 const subs: Record<string, any> = {}; const calls: { m: string; p: string; f: Record<string, string> }[] = [];
-let productRefuses = false, updateRefuses = false;
+// Products start INACTIVE, the way Checkout really makes them, and a new price on an inactive product is refused
+// with Stripe's own wording (what Corey hit on 12/1/2026).
+const products: Record<string, { active: boolean; name?: string }> = {};
+let productRefuses: false | "all" | "rename" = false, updateRefuses = false;
 const fake = Deno.serve({ port: 8796, onListen: () => {} }, async (req) => {
   const u = new URL(req.url); const f = req.method === "POST" ? Object.fromEntries(new URLSearchParams(await req.text())) : {};
   calls.push({ m: req.method, p: u.pathname, f });
   const J = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
   const id = u.pathname.split("/").pop()!;
-  if (u.pathname.startsWith("/v1/products/")) return productRefuses ? J({ error: { message: "This key can't write products" } }, 403) : J({ id });
+  if (u.pathname.startsWith("/v1/products/")) {
+    if (productRefuses === "all" || (productRefuses === "rename" && f.name)) return J({ error: { message: "This key can't write products" } }, 403);
+    const p = (products[id] ||= { active: false });
+    if (f.active) p.active = f.active === "true";
+    if (f.name) p.name = f.name;
+    return J({ id, ...p });
+  }
   if (!subs[id]) return J({ error: { message: "No such subscription" } }, 404);
   if (req.method === "POST") {
     if (updateRefuses) return J({ error: { message: "Your card was declined." } }, 402);
+    const prod = f["items[0][price_data][product]"];
+    if (prod && !products[prod]?.active) return J({ error: { message: `The product ${prod} is marked as inactive, and thus no new subscriptions can be create to any plans of this product.` } }, 400);
     if (f.trial_end) { subs[id].trial_end = Number(f.trial_end); subs[id].status = "trialing"; }
     if (f["items[0][price_data][unit_amount]"]) subs[id].items.data[0].price.unit_amount = Number(f["items[0][price_data][unit_amount]"]);
   }
@@ -66,18 +77,24 @@ try {
   check("coach changes the plan: accepted, no email to a .test parent", r.status === 200 && r.body.plan_name === "In-season, 2x a week" && r.body.amount_cents === 19900 && r.body.parent_emailed === false && r.body.receipt_name === true, r);
   check("Stripe is told the new price on the same line, with NO proration (nothing charged today)", upd?.f["items[0][id]"] === "si_sub_fake_a" && upd.f["items[0][price_data][unit_amount]"] === "19900" && upd.f["items[0][price_data][product]"] === "prod_sub_fake_a" && upd.f["items[0][price_data][recurring][interval]"] === "month" && upd.f.proration_behavior === "none" && !("trial_end" in upd.f), upd?.f);
   check("the receipt name is updated on that autopay's own product", calls.some((c) => c.p === "/v1/products/prod_sub_fake_a" && c.f.name === "Valor Sports Academy: In-season, 2x a week"), calls.map((c) => c.p));
+  const iOn = calls.findIndex((c) => c.p === "/v1/products/prod_sub_fake_a" && c.f.active === "true"), iUpd = calls.findIndex((c) => c.m === "POST" && c.p === "/v1/subscriptions/sub_fake_a");
+  check("the autopay's product is switched on BEFORE the price change and off again after (Checkout leaves it inactive)", iOn >= 0 && iOn < iUpd && products["prod_sub_fake_a"]?.active === false, { iOn, iUpd, p: products["prod_sub_fake_a"] });
   let s1 = await row(A.s.id);
   check("the app shows the new plan, same next charge date, same commitment count", s1.plan_key === "inseason_2x" && s1.amount_cents === 19900 && s1.classes_per_month === 8 && s1.current_period_end.startsWith("2026-12-01") && s1.paid_months === 0 && s1.status === "active", s1);
   const p1 = (await admin.from("payments").select("classes_total, covers_until").eq("id", A.p.id).single()).data;
   check("this month's classes are left alone", p1.classes_total === 3 && p1.covers_until.startsWith("2026-12-04"), p1);
   r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "inseason_2x" }); check("same plan again is refused", r.status === 409, r);
   r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "drop_in" }); check("a one-time item is not a plan", r.status === 400, r);
-  productRefuses = true;
+  productRefuses = "rename";
   r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "offseason_3x" }); productRefuses = false;
   check("if Stripe won't rename the receipt the change still goes through and says so", r.status === 200 && r.body.receipt_name === false && (await row(A.s.id)).amount_cents === 29900, r);
   updateRefuses = true;
   r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "inseason_1x" }); updateRefuses = false;
   check("if Stripe refuses the change, the app is NOT changed and the coach sees why", r.status === 502 && /Stripe said no/.test(r.body.error) && (await row(A.s.id)).amount_cents === 29900, r);
+  check("and the product is left switched off again", products["prod_sub_fake_a"]?.active === false, products["prod_sub_fake_a"]);
+  calls.length = 0; productRefuses = "all";
+  r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "inseason_1x" }); productRefuses = false;
+  check("if the key can't touch products at all, nothing is changed in Stripe or the app and the coach sees why", r.status === 502 && /Stripe said no/.test(r.body.error) && !calls.some((c) => c.m === "POST" && c.p.startsWith("/v1/subscriptions/")) && (await row(A.s.id)).amount_cents === 29900, r);
 
   // change date
   calls.length = 0; const d20 = ymd(27);
