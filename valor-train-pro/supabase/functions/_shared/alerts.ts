@@ -18,7 +18,8 @@ const fullName = (a: any) => [a?.first_name, a?.last_name].filter(Boolean).join(
 
 export type AlertResult = { sent: boolean; reason?: string; to?: string[]; bcc?: number; subject?: string; html?: string };
 
-async function staffRecipients(isExample: boolean): Promise<string[]> {
+// exported 12/2/2026 so autopay-changes tells every coach about a parent's plan change with the same list
+export async function staffRecipients(isExample: boolean): Promise<string[]> {
   if (isExample) return [TEST_ONLY];
   const { data } = await admin.from("staff_allowlist").select("email");
   return [...new Set((data || []).map((r) => String(r.email).toLowerCase()).filter((e) => e && !e.endsWith(".test")))];

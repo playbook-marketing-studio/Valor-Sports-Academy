@@ -10,6 +10,7 @@ import AutopayChange from '@/components/AutopayChange';
  * Parents can cancel only after the commitment (the server enforces it too); staff any time.
  * `readOnly` = staff "view as athlete".
  * Coaches (`staff` + the monthly `plans`) can also change the plan or the charge date (11/11/2026).
+ * A parent can move their own athlete UP to a bigger monthly plan (Omar 12/2/2026), never change the date.
  */
 export default function AutopayCard({ sub, staff = false, commitmentMonths = 3, readOnly = false, onChanged, plans = [], name }) {
   const [busy, setBusy] = useState('');
@@ -20,6 +21,8 @@ export default function AutopayCard({ sub, staff = false, commitmentMonths = 3, 
   const left = Math.max(0, commitmentMonths - (sub.paid_months || 0));
   const canCancel = staff || left === 0;
   const canChange = staff && !readOnly && sub.status === 'active' && !ending && !!sub.stripe_subscription_id;
+  const biggerPlans = plans.filter((p) => p.amount_cents > sub.amount_cents);
+  const canUpgrade = !staff && !readOnly && sub.status === 'active' && !ending && !!sub.stripe_subscription_id && biggerPlans.length > 0;
   const run = async (k, fn) => { setBusy(k); const ok = await fn(); setBusy(''); if (ok) onChanged?.(); };
 
   return (
@@ -53,10 +56,11 @@ export default function AutopayCard({ sub, staff = false, commitmentMonths = 3, 
             </Button>
           ) : null}
           {canChange && plans.length > 1 && <Button size="sm" variant="outline" className="h-9" disabled={!!busy} onClick={() => setChange('plan')}>Change plan</Button>}
+          {canUpgrade && <Button size="sm" variant="outline" className="h-9" disabled={!!busy} onClick={() => setChange('plan')}>Change plan</Button>}
           {canChange && <Button size="sm" variant="outline" className="h-9" disabled={!!busy} onClick={() => setChange('date')}>Change charge date</Button>}
         </div>
       )}
-      {change && <AutopayChange mode={change} sub={sub} plans={plans} name={name} onClose={() => setChange('')} onChanged={onChanged} />}
+      {change && <AutopayChange mode={change} sub={sub} plans={plans} name={name} parent={!staff} onClose={() => setChange('')} onChanged={onChanged} />}
     </div>
   );
 }

@@ -36,11 +36,11 @@ const fake = Deno.serve({ port: 8796, onListen: () => {} }, async (req) => {
 const mkStripeSub = (id: string, status = "trialing") => { subs[id] = { id, status, metadata: {}, items: { data: [{ id: "si_" + id, price: { unit_amount: 9900, product: "prod_" + id, recurring: { interval: "month" } } }] } }; };
 // ── the function, run locally against the stand-in ──
 const web = new Deno.Command("deno", { args: ["run", "--allow-net", "--allow-env", "--allow-read", "--no-check", FN + "/autopay-changes/index.ts"], env: { ...Deno.env.toObject(), DENO_NO_PACKAGE_JSON: "1", STRIPE_SECRET_KEY: "sk_fake", STRIPE_API_BASE: "http://localhost:8796", VALOR_GMAIL_USER: "", VALOR_GMAIL_APP_PASSWORD: "" }, stdout: "null", stderr: "piped" }).spawn();
-const STAFF = "vtp-chg-staff@valortrainpro.test", PARENT = "vtp-chg-parent@valortrainpro.test";
+const STAFF = "vtp-chg-staff@valortrainpro.test", PARENT = "vtp-chg-parent@valortrainpro.test", OTHER = "vtp-chg-other@valortrainpro.test";
 const clean = async () => {
   const { data: kids } = await admin.from("athletes").select("id").like("first_name", "ZZChange%");
   for (const k of kids || []) { await admin.from("payments").delete().eq("athlete_id", k.id); await admin.from("subscriptions").delete().eq("athlete_id", k.id); await admin.from("athletes").delete().eq("id", k.id); }
-  for (const e of [STAFF, PARENT]) { const { data: p } = await admin.from("profiles").select("id").eq("email", e); for (const r of p || []) await admin.auth.admin.deleteUser(r.id); }
+  for (const e of [STAFF, PARENT, OTHER]) { const { data: p } = await admin.from("profiles").select("id").eq("email", e); for (const r of p || []) await admin.auth.admin.deleteUser(r.id); }
 };
 const login = async (email: string, role?: string) => {
   const pw = crypto.randomUUID() + "aA1!";
@@ -54,7 +54,7 @@ const ymd = (days: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Amer
 try {
   await clean();
   for (let i = 0; i < 40; i++) { try { await fetch("http://localhost:8000/"); break; } catch { await new Promise((r) => setTimeout(r, 250)); } }
-  const staff = await login(STAFF, "admin"), parent = await login(PARENT);
+  const staff = await login(STAFF, "admin"), parent = await login(PARENT), other = await login(OTHER);
   const dec1 = "2026-12-01T17:00:00.000Z";
   const mk = async (name: string, stripeId: string, extra: Record<string, unknown> = {}) => {
     const { data: a, error: e1 } = await admin.from("athletes").insert({ first_name: name, last_name: "Selftest", parent_id: parent.id, parent_email: PARENT, parent_name: "Pat Test" }).select("*").single(); if (e1) throw e1;
@@ -65,16 +65,32 @@ try {
   const A = await mk("ZZChangeA", "sub_fake_a");
   const row = async (id: string) => (await admin.from("subscriptions").select("*").eq("id", id).single()).data;
 
-  // who can
-  let r = await call(parent.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "inseason_2x" });
-  check("a parent cannot change a plan", r.status === 403, r);
-  r = await call(parent.jwt, { action: "change_date", subscription_id: A.s.id, date: ymd(20) });
+  // who can (a parent may move their OWN athlete up, 12/2/2026; everything else stays coaches only)
+  let r = await call(parent.jwt, { action: "change_date", subscription_id: A.s.id, date: ymd(20) });
   check("a parent cannot change a charge date", r.status === 403 && calls.length === 0, r);
+  r = await call(other.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "inseason_2x" });
+  check("a different parent (not this athlete's) is refused with 403, nothing changed", r.status === 403 && calls.length === 0 && (await row(A.s.id)).amount_cents === 9900, r);
+  r = await call(other.jwt, { action: "change_plan", subscription_id: crypto.randomUUID(), plan_key: "inseason_2x" });
+  check("a different parent asking about an unknown autopay gets the same 403", r.status === 403 && calls.length === 0, r);
+  const E = await mk("ZZChangeE", "sub_fake_e", { amount_cents: 19900, plan_key: "inseason_2x", plan_name: "In-season, 2x a week", classes_per_month: 8 });
+  r = await call(parent.jwt, { action: "change_plan", subscription_id: E.s.id, plan_key: "inseason_1x" });
+  check("the parent moving DOWN is refused (409, text your coach), nothing changed anywhere", r.status === 409 && /text your coach at 509-987-4612/.test(r.body.error) && calls.length === 0 && (await row(E.s.id)).amount_cents === 19900, r);
+  r = await call(parent.jwt, { action: "change_plan", subscription_id: E.s.id, plan_key: "inseason_2x" });
+  check("the parent picking the SAME plan is refused, nothing changed anywhere", r.status === 409 && calls.length === 0 && (await row(E.s.id)).amount_cents === 19900, r);
+  r = await call(parent.jwt, { action: "change_plan", subscription_id: E.s.id, plan_key: "drop_in" });
+  check("the parent picking a one-time item is refused", r.status === 400 && calls.length === 0, r);
+  r = await call(parent.jwt, { action: "change_plan", subscription_id: E.s.id, plan_key: "offseason_3x" });
+  const pu = calls.find((c) => c.m === "POST" && c.p === "/v1/subscriptions/sub_fake_e");
+  check("the athlete's own parent moves UP: accepted", r.status === 200 && r.body.amount_cents === 29900 && r.body.parent_emailed === false && r.body.coaches_emailed === false, r);
+  check("stand-in Stripe subscription gets the new price, no proration", pu?.f["items[0][price_data][unit_amount]"] === "29900" && pu.f.proration_behavior === "none" && subs["sub_fake_e"].items.data[0].price.unit_amount === 29900, pu?.f);
+  const se = await row(E.s.id);
+  check("the app's subscriptions row shows the new plan and amount", se.plan_key === "offseason_3x" && se.amount_cents === 29900 && se.current_period_end.startsWith("2026-12-01") && se.status === "active", se);
+  calls.length = 0;
 
   // change plan
   r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "inseason_2x" });
   const upd = calls.find((c) => c.m === "POST" && c.p === "/v1/subscriptions/sub_fake_a");
-  check("coach changes the plan: accepted, no email to a .test parent", r.status === 200 && r.body.plan_name === "In-season, 2x a week" && r.body.amount_cents === 19900 && r.body.parent_emailed === false && r.body.receipt_name === true, r);
+  check("coach path still works: coach changes the plan, accepted, no email to a .test parent", r.status === 200 && r.body.plan_name === "In-season, 2x a week" && r.body.amount_cents === 19900 && r.body.parent_emailed === false && r.body.receipt_name === true, r);
   check("Stripe is told the new price on the same line, with NO proration (nothing charged today)", upd?.f["items[0][id]"] === "si_sub_fake_a" && upd.f["items[0][price_data][unit_amount]"] === "19900" && upd.f["items[0][price_data][product]"] === "prod_sub_fake_a" && upd.f["items[0][price_data][recurring][interval]"] === "month" && upd.f.proration_behavior === "none" && !("trial_end" in upd.f), upd?.f);
   check("the receipt name is updated on that autopay's own product", calls.some((c) => c.p === "/v1/products/prod_sub_fake_a" && c.f.name === "Valor Sports Academy: In-season, 2x a week"), calls.map((c) => c.p));
   const iOn = calls.findIndex((c) => c.p === "/v1/products/prod_sub_fake_a" && c.f.active === "true"), iUpd = calls.findIndex((c) => c.m === "POST" && c.p === "/v1/subscriptions/sub_fake_a");
@@ -116,7 +132,9 @@ try {
 
   // autopays that can't be changed
   const B = await mk("ZZChangeB", "sub_fake_b", { status: "past_due" }); r = await call(staff.jwt, { action: "change_plan", subscription_id: B.s.id, plan_key: "inseason_2x" }); check("past due: fix the card first", r.status === 409, r);
+  r = await call(parent.jwt, { action: "change_plan", subscription_id: B.s.id, plan_key: "offseason_3x" }); check("past due: the parent is refused too", r.status === 409 && (await row(B.s.id)).amount_cents === 9900, r);
   const C = await mk("ZZChangeC", "sub_fake_c", { cancel_at_period_end: true }); r = await call(staff.jwt, { action: "change_date", subscription_id: C.s.id, date: ymd(20) }); check("set to end: keep autopay on first", r.status === 409, r);
+  r = await call(parent.jwt, { action: "change_plan", subscription_id: C.s.id, plan_key: "offseason_3x" }); check("set to end: the parent is refused too", r.status === 409 && (await row(C.s.id)).amount_cents === 9900, r);
   const D = await mk("ZZChangeD", "sub_fake_d"); subs["sub_fake_d"].status = "canceled"; r = await call(staff.jwt, { action: "change_plan", subscription_id: D.s.id, plan_key: "inseason_2x" }); check("canceled in Stripe: refused, app untouched", r.status === 409 && (await row(D.s.id)).plan_key === "inseason_1x", r);
   r = await call(staff.jwt, { action: "change_plan", subscription_id: crypto.randomUUID(), plan_key: "inseason_2x" }); check("unknown autopay", r.status === 404, r);
 } finally {

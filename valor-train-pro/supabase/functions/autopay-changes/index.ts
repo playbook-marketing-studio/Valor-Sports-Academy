@@ -6,7 +6,9 @@
 //   POST {action:"change_date", subscription_id, date:"YYYY-MM-DD"}
 //        → the next charge moves to that date (9am Pacific) and then repeats on that day every month.
 //          Nothing is charged today; classes stay usable until the new date.
-//   Coaches only. The parent gets an email saying what changed (the Live example athlete emails Omar only).
+//   Coaches only, except a parent can move their OWN athlete's plan UP to a bigger monthly plan (Omar 12/2/2026).
+//   Smaller plans stay with the coach. The parent gets an email saying what changed (the Live example athlete emails Omar only);
+//   when a parent made the change, every coach gets a short email too.
 //   Its own function on purpose: `staff` runs Start autopay / Update card / Cancel for every family and
 //   is not touched by this.
 // Deploy: supabase functions deploy autopay-changes --no-verify-jwt --project-ref gpotwyuttkkygvxzktep --use-api
@@ -14,7 +16,9 @@
 import { admin, appOrigin, bad, cors, enrollmentConfig, json, userFromRequest } from "../_shared/common.ts";
 import { CHARGE_HOUR, coverUntil, fmtDayPT, isMonthly, ptToUtc } from "../_shared/billing.ts";
 import { btn, esc, mailConfigured, sendMail, wrapHtml } from "../_shared/mail.ts";
+import { staffRecipients } from "../_shared/alerts.ts";
 
+const COACH_PHONE = "509-987-4612";
 const TEST_ONLY = "omar@playbookmarketing.studio";
 const API = (Deno.env.get("STRIPE_API_BASE") || "https://api.stripe.com").replace(/\/$/, "");
 const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
@@ -66,12 +70,35 @@ async function tellParent(req: Request, a: Record<string, any>, subject: string,
   } catch (e) { console.error("autopay change mail failed", (e as Error).message); return false; }
 }
 
-async function changePlan(req: Request, staffId: string, body: Record<string, any>) {
+/** Every coach hears when a PARENT changes a plan (Omar 12/2/2026). Same coach list as the payment alerts. Never fails the change. */
+async function tellCoaches(req: Request, a: Record<string, any>, who: string, athlete: string, from: string, to: string, amount: string, next: string) {
+  if (!mailConfigured()) return false;
+  try {
+    const recipients = await staffRecipients(!!a.is_example);
+    if (!recipients.length) return false;
+    const origin = (Deno.env.get("APP_URL") || appOrigin(req)).replace(/\/$/, "");
+    const page = `${origin}/admin/athletes/${a.id}`;
+    const subject = `${who} moved ${athlete} to ${to}`;
+    const line = `${who} changed ${athlete}'s plan from ${from} to ${to}. New amount ${amount} a month, starting at the next charge on ${next}. Nothing was charged today.`;
+    await sendMail({ to: recipients, subject, text: `${line} Athlete page: ${page}`, html: wrapHtml(subject, `<p>${esc(line)}</p>${btn(page, "Open athlete page")}`) });
+    return true;
+  } catch (e) { console.error("autopay change coach mail failed", (e as Error).message); return false; }
+}
+
+async function changePlan(req: Request, userId: string, byParent: boolean, body: Record<string, any>) {
+  const cfg = await enrollmentConfig();
+  const item = cfg.items.find((x) => x.key === body.plan_key && isMonthly(x as any));
+  if (byParent) {
+    // a parent may only touch their own athlete's autopay: anything else (or a made-up id) is the same 403, so ids can't be probed
+    const { data: own } = await admin.from("subscriptions").select("id, plan_key, amount_cents, athletes(parent_id)").eq("id", String(body.subscription_id || "")).maybeSingle();
+    if (!own || (own as any).athletes?.parent_id !== userId) return bad("not your athlete", 403);
+    if (!item || !(item.amount_cents >= 50)) return bad("pick a monthly plan");
+    // up only, and checked before anything is sent to Stripe so a refusal changes nothing (Omar 12/2/2026)
+    if (!(item.amount_cents > own.amount_cents)) return bad(`To move to a smaller plan, text your coach at ${COACH_PHONE}.`, 409);
+  }
   const r = await load(String(body.subscription_id || ""));
   if (r.error) return r.error;
   const { sub, a, s } = r;
-  const cfg = await enrollmentConfig();
-  const item = cfg.items.find((x) => x.key === body.plan_key && isMonthly(x as any));
   if (!item || !(item.amount_cents >= 50)) return bad("pick a monthly plan");
   if (item.key === sub.plan_key && item.amount_cents === sub.amount_cents) return bad("They're already on that plan", 409);
   const line = s.items?.data?.[0];
@@ -111,11 +138,17 @@ async function changePlan(req: Request, staffId: string, body: Record<string, an
   if (error) return bad("Stripe is changed but the app didn't save it. Text Omar.", 500);
   const next = sub.current_period_end ? fmtDayPT(sub.current_period_end) : "the next charge";
   const parent_emailed = await tellParent(req, a, "Your Valor plan changed", [
-    `A coach changed ${a.first_name || "your athlete"}'s plan to ${item.name}.`,
+    `${byParent ? "You" : "A coach"} changed ${a.first_name || "your athlete"}'s plan to ${item.name}.`,
     `Your next payment is ${money(item.amount_cents)} on ${next}, then ${money(item.amount_cents)} every month.`,
   ]);
-  console.log("autopay plan changed", sub.id, sub.plan_key, "->", item.key, "by", staffId);
-  return json({ ok: true, plan_name: item.name, amount_cents: item.amount_cents, next_charge_at: sub.current_period_end, parent_emailed, receipt_name });
+  let coaches_emailed = false;
+  if (byParent) {
+    const { data: me } = await admin.from("profiles").select("full_name").eq("id", userId).maybeSingle();
+    const who = String(me?.full_name || a.parent_name || "A parent").trim();
+    coaches_emailed = await tellCoaches(req, a, who, athlete, sub.plan_name, item.name, money(item.amount_cents), next);
+  }
+  console.log("autopay plan changed", sub.id, sub.plan_key, "->", item.key, "by", byParent ? "parent" : "coach", userId);
+  return json({ ok: true, plan_name: item.name, amount_cents: item.amount_cents, next_charge_at: sub.current_period_end, parent_emailed, coaches_emailed, receipt_name });
 }
 
 async function changeDate(req: Request, staffId: string, body: Record<string, any>) {
@@ -154,13 +187,14 @@ Deno.serve(async (req) => {
   const user = await userFromRequest(req);
   if (!user) return bad("sign in first", 401);
   const { data: prof } = await admin.from("profiles").select("role").eq("id", user.id).maybeSingle();
-  if (prof?.role !== "admin") return bad("coaches only", 403);
+  const isCoach = prof?.role === "admin", isParent = prof?.role === "parent";
+  if (!isCoach && !isParent) return bad("coaches only", 403);
   if (!Deno.env.get("STRIPE_SECRET_KEY")) return json({ configured: false });
   let body: Record<string, any>;
   try { body = await req.json(); } catch { return bad("invalid json"); }
   try {
-    if (body.action === "change_plan") return await changePlan(req, user.id, body);
-    if (body.action === "change_date") return await changeDate(req, user.id, body);
+    if (body.action === "change_plan") return await changePlan(req, user.id, !isCoach, body);
+    if (body.action === "change_date") return isCoach ? await changeDate(req, user.id, body) : bad("coaches only", 403);
     return bad("unknown action", 404);
   } catch (e) {
     if (e instanceof StripeError) { console.error("stripe refused", body.action, e.message); return bad(`Stripe said no: ${e.message}`, 502); }

@@ -11,7 +11,7 @@ import EnrollButton from '@/components/EnrollButton';
 import AutopayCard from '@/components/AutopayCard';
 import { AthleteWaiverRow } from '@/components/waiver/WaiverDialogs';
 import { athleteName, classesLeft, countsAsEnrollment, loadSettings, VALOR_EMAIL } from '@/lib/valor';
-import { currentSub, fmtDay, money, suggestedPlanKey } from '@/lib/autopay';
+import { currentSub, fmtDay, isMonthlyItem, money, suggestedPlanKey } from '@/lib/autopay';
 
 const METHOD = { card: 'Card', cash: 'Cash', venmo: 'Venmo', other: 'Other' };
 const STATUS = { paid: '', refunded: 'Refunded', canceled: 'Canceled', pending: 'Not finished' };
@@ -88,7 +88,7 @@ export default function Account() {
               <div className="space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{sub || packs.length ? 'Current plan' : 'Plans'}</p>
                 {sub ? (
-                  <AutopayCard sub={sub} commitmentMonths={commitment} readOnly={viewAs.isActive || !isParent} onChanged={() => setReload((n) => n + 1)} />
+                  <AutopayCard sub={sub} commitmentMonths={commitment} plans={(cfg?.items || []).filter(isMonthlyItem)} name={a.first_name} readOnly={viewAs.isActive || !isParent} onChanged={() => setReload((n) => n + 1)} />
                 ) : (
                   <div className="space-y-3 rounded-lg border border-border px-3 py-3">
                     {packs.length > 0 && <p className="text-sm">Class pack · {left == null ? 'unlimited classes' : `${left} class${left === 1 ? '' : 'es'} left`}</p>}
