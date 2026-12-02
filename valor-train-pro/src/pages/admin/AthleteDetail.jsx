@@ -20,7 +20,7 @@ import { currentSub, firstChargeTerms, isMonthlyItem } from '@/lib/autopay';
 import { loginState } from './Athletes';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { MessageCircle, MoreHorizontal } from 'lucide-react';
+import { MessageCircle, MoreHorizontal, Receipt } from 'lucide-react';
 import AthleteForm from '@/components/AthleteForm';
 import WorkoutEditor from '@/components/WorkoutEditor';
 import AssignProgramDialog from '@/components/AssignProgramDialog';
@@ -399,6 +399,11 @@ function Payment({ athlete, cfg, recommendedKey }) {
             <Input placeholder="Note (optional): Venmo name, check number, card on the reader" value={note} onChange={(e) => setNote(e.target.value)} />
           </>
         )}
+        {/* anything that isn't a class or pack on the list (Omar 12/2/2026): opens New invoice with this athlete's parent already picked */}
+        <div className="space-y-1">
+          <Button asChild variant="outline" className="w-full justify-start gap-2"><Link to={`/admin/invoicing/new?athlete=${athlete.id}`}><Receipt className="h-4 w-4" /> Send a custom invoice</Link></Button>
+          <p className="text-xs text-muted-foreground">For a one-off amount, like the difference when a plan changes mid-month. {(athlete.parent_name || '').trim().split(/\s+/)[0] || 'The parent'} gets a pay link by email. It doesn't add classes.</p>
+        </div>
         {rows.length > 0 && (
           <div className="divide-y divide-border rounded-lg border border-border text-sm">
             {rows.map((r) => (

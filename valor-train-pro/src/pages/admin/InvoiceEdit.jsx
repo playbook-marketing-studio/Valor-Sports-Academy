@@ -9,6 +9,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/use-toast';
 import { cn } from '@/lib/utils';
+import { supabase } from '@/api/supabaseClient';
 import { addDays, EVERY, EVERY_SHORT, fmtYmd, invoicesApi, money, nextRepeat, todayYmd } from '@/lib/invoices';
 
 const STEPS = ['Who', 'What', 'When', 'Review'];
@@ -31,9 +32,29 @@ export default function InvoiceEdit() {
   const [repeat, setRepeat] = useState({ every: '', mode: 'send', end_date: '' }); // every '' = just once   // bank transfer (ACH) on this invoice, when Omar has it switched on
   const [busy, setBusy] = useState('');
   const [draftId, setDraftId] = useState(id || null);
+  const [prefill, setPrefill] = useState(null); // opened from an athlete whose parent isn't in the list yet: name + email for Add someone new
 
   useEffect(() => {
-    invoicesApi('list').then((r) => {
+    invoicesApi('list').then(async (r) => {
+      // opened from an athlete's page (?athlete=<id>): pick their parent and start on "What is it for?"
+      const aid = !id && params.get('athlete');
+      if (aid) {
+        try {
+          const { data: a } = await supabase.from('athletes').select('first_name, parent_id, parent_email, parent_name').eq('id', aid).maybeSingle();
+          if (a) {
+            let email = String(a.parent_email || '').trim().toLowerCase();
+            if (a.parent_id) { // the login's email wins over the one typed on the athlete (same rule as the emails the app sends)
+              const { data: pr } = await supabase.from('profiles').select('email').eq('id', a.parent_id).maybeSingle();
+              if (pr?.email) email = String(pr.email).trim().toLowerCase();
+            }
+            const hit = (a.parent_id && r.people.find((p) => p.person?.kind === 'parent' && p.person.id === a.parent_id))
+              || (email && r.people.find((p) => String(p.email || '').toLowerCase() === email));
+            if (a.first_name) setLines([{ ...blankLine(), description: `${a.first_name}: ` }]);
+            if (hit) { setWho(hit); setStep(1); }
+            else if (email) setPrefill({ name: String(a.parent_name || '').trim(), email, phone: '' });
+          }
+        } catch (e) { console.error('athlete prefill failed', e); }
+      }
       setD(r);
       setDue(addDays(todayYmd(), r.setting.due_days || 7));
       if (id) {
@@ -98,7 +119,7 @@ export default function InvoiceEdit() {
       </div>
       <div className="flex gap-1.5">{STEPS.map((s, i) => <div key={s} className={cn('h-1.5 flex-1 rounded-full', i <= step ? 'bg-primary' : 'bg-muted')} />)}</div>
 
-      {step === 0 && <PickPerson people={d.people} value={who} onPick={(p) => { setWho(p); setLines((ls) => ls.filter((l) => !l.block_id || p.contact_id === who?.contact_id)); next(); }} onAdded={(p) => setD((x) => ({ ...x, people: [p, ...x.people] }))} />}
+      {step === 0 && <PickPerson people={d.people} value={who} prefill={prefill} onPick={(p) => { setWho(p); setLines((ls) => ls.filter((l) => !l.block_id || p.contact_id === who?.contact_id)); next(); }} onAdded={(p) => setD((x) => ({ ...x, people: [p, ...x.people] }))} />}
 
       {step === 1 && (
         <div className="space-y-3">
@@ -203,10 +224,10 @@ export default function InvoiceEdit() {
   );
 }
 
-function PickPerson({ people, value, onPick, onAdded }) {
+function PickPerson({ people, value, onPick, onAdded, prefill }) {
   const [q, setQ] = useState('');
-  const [adding, setAdding] = useState(false);
-  const [f, setF] = useState({ name: '', email: '', phone: '' });
+  const [adding, setAdding] = useState(!!prefill && !value);
+  const [f, setF] = useState(prefill || { name: '', email: '', phone: '' });
   const [busy, setBusy] = useState(false);
   const term = q.trim().toLowerCase();
   const shown = useMemo(() => people.filter((p) => !term || `${p.name} ${p.email}`.toLowerCase().includes(term)).slice(0, 40), [people, term]);
