@@ -7,18 +7,29 @@ const fails: string[] = [];
 const check = (name: string, ok: boolean, got?: unknown) => { console.log((ok ? "ok   " : "FAIL ") + name + (ok ? "" : "  -> " + JSON.stringify(got)?.slice(0, 400))); if (!ok) fails.push(name); };
 // ── stand-in Stripe ──
 const subs: Record<string, any> = {}; const calls: { m: string; p: string; f: Record<string, string> }[] = [];
-// Products start INACTIVE, the way Checkout really makes them, and a new price on an inactive product is refused
-// with Stripe's own wording (what Corey hit on 12/1/2026).
-const products: Record<string, { active: boolean; name?: string }> = {};
+// Each autopay's own product (prod_sub_*) is INLINE, the way Checkout really makes it: inactive, a new price on it is
+// refused (Corey 12/1/2026), and Stripe refuses to switch it on or rename it (Corey 12/2/2026), both in Stripe's own
+// wording. Products made through /v1/products are ordinary ones Valor owns.
+const products: Record<string, { active: boolean; name?: string; inline?: boolean; deleted?: boolean }> = {};
 let productRefuses: false | "all" | "rename" = false, updateRefuses = false;
 const fake = Deno.serve({ port: 8796, onListen: () => {} }, async (req) => {
   const u = new URL(req.url); const f = req.method === "POST" ? Object.fromEntries(new URLSearchParams(await req.text())) : {};
   calls.push({ m: req.method, p: u.pathname, f });
   const J = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
   const id = u.pathname.split("/").pop()!;
-  if (u.pathname.startsWith("/v1/products/")) {
-    if (productRefuses === "all" || (productRefuses === "rename" && f.name)) return J({ error: { message: "This key can't write products" } }, 403);
-    const p = (products[id] ||= { active: false });
+  if (u.pathname === "/v1/products" || u.pathname.startsWith("/v1/products/")) {
+    if (productRefuses === "all") return J({ error: { message: "This key can't touch products" } }, 403);
+    if (u.pathname === "/v1/products") {
+      const nid = f.id || "prod_made_" + Object.keys(products).length;
+      if (products[nid]) return J({ error: { message: `Product already exists.` } }, 400);
+      products[nid] = { active: true, name: f.name }; return J({ id: nid, ...products[nid] });
+    }
+    const p = products[id];
+    if (!p) return J({ error: { message: `No such product: '${id}'` } }, 404);
+    if (p.deleted) return J({ id, object: "product", deleted: true });
+    if (req.method === "GET") return J({ id, ...p });
+    if (p.inline) { const k = Object.keys(f).find((x) => !x.startsWith("metadata")); if (k) return J({ error: { message: "This product was created by Stripe automatically, so you can only update its `metadata`. `" + k + "` is not supported." } }, 400); }
+    if (productRefuses === "rename" && f.name) return J({ error: { message: "This key can't rename products" } }, 403);
     if (f.active) p.active = f.active === "true";
     if (f.name) p.name = f.name;
     return J({ id, ...p });
@@ -27,13 +38,14 @@ const fake = Deno.serve({ port: 8796, onListen: () => {} }, async (req) => {
   if (req.method === "POST") {
     if (updateRefuses) return J({ error: { message: "Your card was declined." } }, 402);
     const prod = f["items[0][price_data][product]"];
+    if (prod && !products[prod]) return J({ error: { message: `No such product: '${prod}'` } }, 400);
     if (prod && !products[prod]?.active) return J({ error: { message: `The product ${prod} is marked as inactive, and thus no new subscriptions can be create to any plans of this product.` } }, 400);
     if (f.trial_end) { subs[id].trial_end = Number(f.trial_end); subs[id].status = "trialing"; }
-    if (f["items[0][price_data][unit_amount]"]) subs[id].items.data[0].price.unit_amount = Number(f["items[0][price_data][unit_amount]"]);
+    if (f["items[0][price_data][unit_amount]"]) { subs[id].items.data[0].price.unit_amount = Number(f["items[0][price_data][unit_amount]"]); subs[id].items.data[0].price.product = prod; }
   }
   return J(subs[id]);
 });
-const mkStripeSub = (id: string, status = "trialing") => { subs[id] = { id, status, metadata: {}, items: { data: [{ id: "si_" + id, price: { unit_amount: 9900, product: "prod_" + id, recurring: { interval: "month" } } }] } }; };
+const mkStripeSub = (id: string, status = "trialing") => { products["prod_" + id] = { active: false, inline: true, name: "Valor Sports Academy: In-season, 1x a week" }; subs[id] = { id, status, metadata: {}, items: { data: [{ id: "si_" + id, price: { unit_amount: 9900, product: "prod_" + id, recurring: { interval: "month" } } }] } }; };
 // ── the function, run locally against the stand-in ──
 const web = new Deno.Command("deno", { args: ["run", "--allow-net", "--allow-env", "--allow-read", "--no-check", FN + "/autopay-changes/index.ts"], env: { ...Deno.env.toObject(), DENO_NO_PACKAGE_JSON: "1", STRIPE_SECRET_KEY: "sk_fake", STRIPE_API_BASE: "http://localhost:8796", VALOR_GMAIL_USER: "", VALOR_GMAIL_APP_PASSWORD: "" }, stdout: "null", stderr: "piped" }).spawn();
 const STAFF = "vtp-chg-staff@valortrainpro.test", PARENT = "vtp-chg-parent@valortrainpro.test", OTHER = "vtp-chg-other@valortrainpro.test";
@@ -83,6 +95,7 @@ try {
   const pu = calls.find((c) => c.m === "POST" && c.p === "/v1/subscriptions/sub_fake_e");
   check("the athlete's own parent moves UP: accepted", r.status === 200 && r.body.amount_cents === 29900 && r.body.parent_emailed === false && r.body.coaches_emailed === false, r);
   check("stand-in Stripe subscription gets the new price, no proration", pu?.f["items[0][price_data][unit_amount]"] === "29900" && pu.f.proration_behavior === "none" && subs["sub_fake_e"].items.data[0].price.unit_amount === 29900, pu?.f);
+  check("the parent's change made the plan's own product and never touched the autopay's locked one", pu?.f["items[0][price_data][product]"] === "valor_plan_offseason_3x" && products["valor_plan_offseason_3x"]?.active === true && !calls.some((c) => c.p === "/v1/products/prod_sub_fake_e"), calls.map((c) => c.m + " " + c.p));
   const se = await row(E.s.id);
   check("the app's subscriptions row shows the new plan and amount", se.plan_key === "offseason_3x" && se.amount_cents === 29900 && se.current_period_end.startsWith("2026-12-01") && se.status === "active", se);
   calls.length = 0;
@@ -91,23 +104,39 @@ try {
   r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "inseason_2x" });
   const upd = calls.find((c) => c.m === "POST" && c.p === "/v1/subscriptions/sub_fake_a");
   check("coach path still works: coach changes the plan, accepted, no email to a .test parent", r.status === 200 && r.body.plan_name === "In-season, 2x a week" && r.body.amount_cents === 19900 && r.body.parent_emailed === false && r.body.receipt_name === true, r);
-  check("Stripe is told the new price on the same line, with NO proration (nothing charged today)", upd?.f["items[0][id]"] === "si_sub_fake_a" && upd.f["items[0][price_data][unit_amount]"] === "19900" && upd.f["items[0][price_data][product]"] === "prod_sub_fake_a" && upd.f["items[0][price_data][recurring][interval]"] === "month" && upd.f.proration_behavior === "none" && !("trial_end" in upd.f), upd?.f);
-  check("the receipt name is updated on that autopay's own product", calls.some((c) => c.p === "/v1/products/prod_sub_fake_a" && c.f.name === "Valor Sports Academy: In-season, 2x a week"), calls.map((c) => c.p));
-  const iOn = calls.findIndex((c) => c.p === "/v1/products/prod_sub_fake_a" && c.f.active === "true"), iUpd = calls.findIndex((c) => c.m === "POST" && c.p === "/v1/subscriptions/sub_fake_a");
-  check("the autopay's product is switched on BEFORE the price change and off again after (Checkout leaves it inactive)", iOn >= 0 && iOn < iUpd && products["prod_sub_fake_a"]?.active === false, { iOn, iUpd, p: products["prod_sub_fake_a"] });
+  check("Stripe is told the new price on the same line, with NO proration (nothing charged today)", upd?.f["items[0][id]"] === "si_sub_fake_a" && upd.f["items[0][price_data][unit_amount]"] === "19900" && upd.f["items[0][price_data][product]"] === "valor_plan_inseason_2x" && upd.f["items[0][price_data][recurring][interval]"] === "month" && upd.f.proration_behavior === "none" && !("trial_end" in upd.f), upd?.f);
+  const mkP = calls.find((c) => c.m === "POST" && c.p === "/v1/products");
+  check("the plan's product is made once, switched on, named for the receipt", mkP?.f.id === "valor_plan_inseason_2x" && mkP.f.name === "Valor Sports Academy: In-season, 2x a week" && products["valor_plan_inseason_2x"]?.active === true, mkP?.f);
+  const iMk = calls.findIndex((c) => c.m === "POST" && c.p === "/v1/products"), iUpd = calls.findIndex((c) => c.m === "POST" && c.p === "/v1/subscriptions/sub_fake_a");
+  check("it is ready BEFORE the price change, and the autopay's own locked product is never written to (what failed 12/1 and 12/2)", iMk >= 0 && iMk < iUpd && !calls.some((c) => c.p === "/v1/products/prod_sub_fake_a") && products["prod_sub_fake_a"].active === false, calls.map((c) => c.m + " " + c.p));
   let s1 = await row(A.s.id);
   check("the app shows the new plan, same next charge date, same commitment count", s1.plan_key === "inseason_2x" && s1.amount_cents === 19900 && s1.classes_per_month === 8 && s1.current_period_end.startsWith("2026-12-01") && s1.paid_months === 0 && s1.status === "active", s1);
   const p1 = (await admin.from("payments").select("classes_total, covers_until").eq("id", A.p.id).single()).data;
   check("this month's classes are left alone", p1.classes_total === 3 && p1.covers_until.startsWith("2026-12-04"), p1);
   r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "inseason_2x" }); check("same plan again is refused", r.status === 409, r);
   r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "drop_in" }); check("a one-time item is not a plan", r.status === 400, r);
-  productRefuses = "rename";
+  // a second autopay moving to the same plan reuses the product, no second create
+  const F = await mk("ZZChangeF", "sub_fake_f"); calls.length = 0;
+  r = await call(staff.jwt, { action: "change_plan", subscription_id: F.s.id, plan_key: "inseason_2x" });
+  check("a second athlete on the same plan reuses that product", r.status === 200 && !calls.some((c) => c.m === "POST" && c.p.startsWith("/v1/products")) && subs["sub_fake_f"].items.data[0].price.product === "valor_plan_inseason_2x", calls.map((c) => c.m + " " + c.p));
+  // the plan was renamed in the app since its product was made, and Stripe won't take the new name
+  products["valor_plan_offseason_3x"].name = "Valor Sports Academy: an old name"; productRefuses = "rename";
   r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "offseason_3x" }); productRefuses = false;
   check("if Stripe won't rename the receipt the change still goes through and says so", r.status === 200 && r.body.receipt_name === false && (await row(A.s.id)).amount_cents === 29900, r);
+  r = await call(staff.jwt, { action: "change_plan", subscription_id: F.s.id, plan_key: "offseason_3x" });
+  check("and the next change fixes the receipt name", r.status === 200 && r.body.receipt_name === true && products["valor_plan_offseason_3x"].name === "Valor Sports Academy: Off-season, 3x a week", { r, p: products["valor_plan_offseason_3x"] });
+  // someone switched the plan's product off in Stripe: it is switched back on, since a new price needs it on
+  products["valor_plan_inseason_2x"].active = false;
+  r = await call(staff.jwt, { action: "change_plan", subscription_id: F.s.id, plan_key: "inseason_2x" });
+  check("a plan product someone switched off is switched back on", r.status === 200 && products["valor_plan_inseason_2x"].active === true, r);
+  // someone deleted it in Stripe: a deleted id can't be reused, so a fresh product is made
+  products["valor_plan_offseason_3x"].deleted = true;
+  r = await call(staff.jwt, { action: "change_plan", subscription_id: F.s.id, plan_key: "offseason_3x" });
+  check("a plan product someone deleted is replaced with a fresh one", r.status === 200 && /^prod_made_/.test(subs["sub_fake_f"].items.data[0].price.product) && (await row(F.s.id)).amount_cents === 29900, { r, prod: subs["sub_fake_f"].items.data[0].price.product });
+  delete products["valor_plan_offseason_3x"].deleted;
   updateRefuses = true;
   r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "inseason_1x" }); updateRefuses = false;
   check("if Stripe refuses the change, the app is NOT changed and the coach sees why", r.status === 502 && /Stripe said no/.test(r.body.error) && (await row(A.s.id)).amount_cents === 29900, r);
-  check("and the product is left switched off again", products["prod_sub_fake_a"]?.active === false, products["prod_sub_fake_a"]);
   calls.length = 0; productRefuses = "all";
   r = await call(staff.jwt, { action: "change_plan", subscription_id: A.s.id, plan_key: "inseason_1x" }); productRefuses = false;
   check("if the key can't touch products at all, nothing is changed in Stripe or the app and the coach sees why", r.status === 502 && /Stripe said no/.test(r.body.error) && !calls.some((c) => c.m === "POST" && c.p.startsWith("/v1/subscriptions/")) && (await row(A.s.id)).amount_cents === 29900, r);

@@ -85,6 +85,32 @@ async function tellCoaches(req: Request, a: Record<string, any>, who: string, at
   } catch (e) { console.error("autopay change coach mail failed", (e as Error).message); return false; }
 }
 
+/** The Stripe product a plan's price hangs off: valor_plan_<key>, made the first time that plan is picked and
+ *  reused after. Its name is what the receipt says, so it follows the plan's current name. */
+async function planProduct(item: { key: string; name: string }): Promise<{ product: string; receipt_name: boolean }> {
+  const id = `valor_plan_${String(item.key).toLowerCase().replace(/[^a-z0-9_]+/g, "_")}`.slice(0, 80);
+  const name = `Valor Sports Academy: ${item.name}`;
+  let found: Record<string, any> | null = null;
+  try { found = await stripe("GET", `/v1/products/${id}`); }
+  catch (e) { if (!(e instanceof StripeError) || e.status !== 404) throw e; }
+  if (found?.deleted) {
+    // someone deleted it in Stripe and a deleted id can't be reused: make a fresh one for this change
+    const made = await stripe("POST", "/v1/products", { name, "metadata[plan_key]": item.key });
+    return { product: made.id, receipt_name: true };
+  }
+  if (!found) {
+    try { await stripe("POST", "/v1/products", { id, name, "metadata[plan_key]": item.key }); }
+    catch (e) { if (!(e instanceof StripeError) || !/already exists/i.test(e.message)) throw e; } // two changes at once: the other made it
+    return { product: id, receipt_name: true };
+  }
+  if (found.active === false) await stripe("POST", `/v1/products/${id}`, { active: "true" }); // must be on, or the new price is refused
+  let receipt_name = true;
+  if (found.name !== name) {
+    try { await stripe("POST", `/v1/products/${id}`, { name }); } catch (e) { receipt_name = false; console.error("plan product rename failed", (e as Error).message); }
+  }
+  return { product: id, receipt_name };
+}
+
 async function changePlan(req: Request, userId: string, byParent: boolean, body: Record<string, any>) {
   const cfg = await enrollmentConfig();
   const item = cfg.items.find((x) => x.key === body.plan_key && isMonthly(x as any));
@@ -102,35 +128,25 @@ async function changePlan(req: Request, userId: string, byParent: boolean, body:
   if (!item || !(item.amount_cents >= 50)) return bad("pick a monthly plan");
   if (item.key === sub.plan_key && item.amount_cents === sub.amount_cents) return bad("They're already on that plan", 409);
   const line = s.items?.data?.[0];
-  const product = typeof line?.price?.product === "string" ? line.price.product : line?.price?.product?.id;
-  if (!line?.id || !product) return bad("Stripe's copy of this autopay looks different than expected. Text Omar.", 409);
+  if (!line?.id) return bad("Stripe's copy of this autopay looks different than expected. Text Omar.", 409);
   const athlete = [a.first_name, a.last_name].filter(Boolean).join(" ");
 
-  // Checkout makes each autopay's product INACTIVE (a product built inline never joins the catalog), and Stripe
-  // refuses a new price on an inactive product ("marked as inactive, and thus no new subscriptions can be
-  // create", Corey 12/1/2026: every plan change failed). So: switch it on, change the price, then rename it
-  // and switch it back off so Valor's product list in Stripe stays clean. A renewal never needs it active.
-  await stripe("POST", `/v1/products/${product}`, { active: "true" });
-  try {
-    await stripe("POST", `/v1/subscriptions/${s.id}`, {
-      "items[0][id]": line.id,
-      "items[0][price_data][currency]": "usd",
-      "items[0][price_data][product]": product,
-      "items[0][price_data][unit_amount]": String(item.amount_cents),
-      "items[0][price_data][recurring][interval]": "month",
-      proration_behavior: "none",
-      description: `${item.name} · ${athlete}`,
-      "metadata[plan_key]": item.key,
-    });
-  } catch (e) {
-    // nothing changed: put the product back the way Checkout left it, then report Stripe's reason as before
-    try { await stripe("POST", `/v1/products/${product}`, { active: "false" }); } catch (e2) { console.error("product switch-off after a failed change failed", (e2 as Error).message); }
-    throw e;
-  }
-  // the product belongs to this one autopay (Checkout made it); its name is what the receipt says
-  let receipt_name = true;
-  try { await stripe("POST", `/v1/products/${product}`, { name: `Valor Sports Academy: ${item.name}` }); } catch (e) { receipt_name = false; console.error("product rename failed", (e as Error).message); }
-  try { await stripe("POST", `/v1/products/${product}`, { active: "false" }); } catch (e) { console.error("product switch-off failed (harmless: it only shows in Stripe's product list)", (e as Error).message); }
+  // The new price hangs off a product Valor owns (one per plan), never off the autopay's own product.
+  // Checkout builds that one inline, and Stripe locks an inline product: it is inactive, a new price on it is
+  // refused ("marked as inactive", Corey 12/1/2026), and it can't be switched on or renamed ("created by Stripe
+  // automatically, so you can only update its metadata", Corey 12/2/2026). Nothing is sent to the
+  // subscription until the plan's product is ready, so a refusal here changes nothing.
+  const { product, receipt_name } = await planProduct(item);
+  await stripe("POST", `/v1/subscriptions/${s.id}`, {
+    "items[0][id]": line.id,
+    "items[0][price_data][currency]": "usd",
+    "items[0][price_data][product]": product,
+    "items[0][price_data][unit_amount]": String(item.amount_cents),
+    "items[0][price_data][recurring][interval]": "month",
+    proration_behavior: "none",
+    description: `${item.name} · ${athlete}`,
+    "metadata[plan_key]": item.key,
+  });
 
   const { error } = await admin.from("subscriptions").update({
     plan_key: item.key, plan_name: item.name, amount_cents: item.amount_cents, classes_per_month: item.classes ?? null, updated_at: new Date().toISOString(),
