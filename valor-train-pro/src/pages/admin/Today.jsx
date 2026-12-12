@@ -10,7 +10,7 @@ import { photoPosition } from '@/lib/photos';
 import { askSms, askText, reqDay } from '@/lib/leads';
 import { StatTile } from '@/components/vtp';
 import { useUnreadCount } from '@/lib/messages';
-import { parseClassDays, scheduleFrom, todayKey } from '@/lib/classdays';
+import { parseClassDays, scheduleFrom, slotDays, todayKey } from '@/lib/classdays';
 
 const TZ = 'America/Los_Angeles';
 const ymd = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
@@ -50,10 +50,13 @@ const Row = ({ to, children, right }) => {
 };
 const Empty = ({ children }) => <p className="px-4 py-5 text-sm text-muted-foreground">{children}</p>;
 
-/** Who's coming today, by class time, from each athlete's class days (families pick them in the app, staff can edit). */
+/** Who's coming, by class time, from each athlete's class days (families pick them in the app, staff can edit).
+ *  Opens on today; the day chips show any weekday (QB school only runs Tue and Thu, 12/12/2026). */
 function ComingToday() {
   const [rows, setRows] = useState(null);
   const [sched, setSched] = useState(null);
+  const today = todayKey();
+  const [picked, setPicked] = useState(null);
   useEffect(() => {
     Promise.all([
       supabase.from('athletes').select('id, first_name, last_name, class_days').is('archived_at', null).eq('is_example', false).not('class_days', 'is', null),
@@ -61,14 +64,20 @@ function ComingToday() {
     ]).then(([{ data: ks }, { data: st }]) => { setSched(scheduleFrom(st?.value)); setRows(ks || []); });
   }, []);
   if (!rows || !sched) return null;
-  const day = todayKey();
+  const day = picked || today;
+  const isToday = day === today;
   const kids = rows.map((k) => ({ ...k, ...parseClassDays(k.class_days) })).filter((k) => k.days.includes(day));
-  const slots = [...sched.slots, { key: '', time: 'No time picked', who: '' }];
+  const running = sched.slots.filter((sl) => slotDays(sl, sched).includes(day));
+  const slots = [...running, { key: '', time: 'No time picked', who: '' }];
   return (
-    <Section title="Coming today" count={kids.length || null}>
-      {!kids.length && <Empty>{day === 'Sat' || day === 'Sun' ? 'No classes on the weekend.' : 'Nobody has picked today yet. Families pick their days in the app, or set them on the athlete page.'}</Empty>}
+    <Section title={isToday ? 'Coming today' : `Coming ${day}`} count={kids.length || null}
+      action={<div className="flex flex-wrap gap-1" role="group" aria-label="Day">{sched.days.map((d) => (
+        <button key={d} type="button" aria-pressed={d === day} onClick={() => setPicked(d)}
+          className={d === day ? 'rounded-full bg-foreground px-2.5 py-1 text-xs font-semibold text-background' : 'rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground'}>{d}</button>
+      ))}</div>}>
+      {!kids.length && <Empty>{day === 'Sat' || day === 'Sun' ? 'No classes on the weekend.' : `Nobody has picked ${isToday ? 'today' : day} yet. Families pick their days in the app, or set them on the athlete page.`}</Empty>}
       {slots.map((sl) => {
-        const here = kids.filter((k) => (sl.key ? k.slot === sl.key : !sched.slots.some((x) => x.key === k.slot)));
+        const here = kids.filter((k) => (sl.key ? k.slot === sl.key : !running.some((x) => x.key === k.slot)));
         if (!here.length) return null;
         return (
           <div key={sl.key || 'none'} className="px-4 py-3">

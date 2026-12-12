@@ -6,6 +6,17 @@ import { defaultItem, priceLabel } from '@/lib/valor';
 import { useViewAs } from '@/lib/ViewAsContext';
 import { autopayTerms, isMonthlyItem, monthlyFor, money } from '@/lib/autopay';
 import { cn } from '@/lib/utils';
+import { useQuery } from '@tanstack/react-query';
+import { supabase } from '@/api/supabaseClient';
+import { toast } from '@/components/ui/use-toast';
+import ClassDaysPicker, { initialPick, pickReady, saveClassDays } from '@/components/ClassDaysPicker';
+
+/** The weekly class schedule (settings.class_schedule), shared by every plan picker on the page. */
+const useSchedule = () => useQuery({
+  queryKey: ['class-schedule'],
+  queryFn: async () => (await supabase.from('settings').select('value').eq('key', 'class_schedule').maybeSingle()).data?.value || null,
+  staleTime: 5 * 60000,
+});
 
 const classesLine = (p) => (p.classes == null ? 'Unlimited classes' : isMonthlyItem(p) ? `${p.classes} classes a month` : `${p.classes} class${p.classes === 1 ? '' : 'es'}`);
 
@@ -23,6 +34,11 @@ export default function EnrollButton({ athlete, cfg, recommendedKey, coachPick, 
   useEffect(() => { if (!key && initial?.key) setKey(initial.key); }, [initial?.key, key]);
   const [busy, setBusy] = useState(''); // '' | 'pay' | 'share'
   const { isActive: viewingAsFamily } = useViewAs();
+  const { data: schedule } = useSchedule();
+  // monthly plans: pick the class time + days before paying (Valor 12/12/2026), saved to athletes.class_days
+  const [pick, setPick] = useState({ days: [], slot: '' });
+  const selected = cfg?.items?.find((p) => p.key === key);
+  useEffect(() => { setPick(initialPick(athlete.class_days, schedule, selected)); }, [key, schedule]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!cfg?.items?.length) return null;
   // Read-only in view-as mode: no payment can be started from here.
   if (viewingAsFamily) {
@@ -32,8 +48,21 @@ export default function EnrollButton({ athlete, cfg, recommendedKey, coachPick, 
   const program = items.find((p) => p.key === key);
   const monthly = isMonthlyItem(program);
   const many = items.length > 1;
+  const needDays = monthly; // every monthly plan has a weekly class time
+  const daysOk = !needDays || pickReady(pick, program);
+  /** Save the days, then go on to checkout. The days stay saved if they back out of paying (harmless: no access without paying). */
+  const withDays = async (kind, go) => {
+    setBusy(kind);
+    try {
+      if (needDays) await saveClassDays(athlete.id, pick, program.key);
+      await go();
+    } catch (e) {
+      toast({ title: 'Could not save the days', description: e.message });
+    } finally { setBusy(''); }
+  };
   const payText = busy === 'pay' ? 'One moment…'
     : !program ? 'Pick a plan'
+      : !daysOk ? 'Pick the days first'
       : monthly ? `Start autopay · ${money(program.amount_cents)}/mo`
         : `${label || 'Pay'} · ${money(program.amount_cents)}`;
 
@@ -59,9 +88,15 @@ export default function EnrollButton({ athlete, cfg, recommendedKey, coachPick, 
           {items.map((p) => <option key={p.key} value={p.key}>{p.name} · {priceLabel(p)}</option>)}
         </select>
       )}
-      <Button size="sm" disabled={!program || !!busy} onClick={async () => { setBusy('pay'); await startEnrollment(athlete, program.key); setBusy(''); }}>{payText}</Button>
+      {needDays && (
+        <div className="w-full space-y-2 rounded-xl border border-border bg-background p-3">
+          <p className="text-sm font-semibold">When is {athlete.first_name} coming?</p>
+          <ClassDaysPicker schedule={schedule} plan={program} value={pick} onChange={setPick} name={athlete.first_name} />
+        </div>
+      )}
+      <Button size="sm" disabled={!program || !daysOk || !!busy} onClick={() => withDays('pay', () => startEnrollment(athlete, program.key))}>{payText}</Button>
       {/* the athlete at the gym, the parent paying from home: text them the checkout link */}
-      <Button size="sm" variant="outline" className="gap-1" disabled={!program || !!busy} onClick={async () => { setBusy('share'); await shareCheckout(athlete, program.key, program.name); setBusy(''); }}>
+      <Button size="sm" variant="outline" className="gap-1" disabled={!program || !daysOk || !!busy} onClick={() => withDays('share', () => shareCheckout(athlete, program.key, program.name))}>
         <Send className="h-3.5 w-3.5" /> {busy === 'share' ? 'One moment…' : 'Send to whoever pays'}
       </Button>
       {monthly && <p className="w-full text-xs text-muted-foreground">{autopayTerms(program, monthlyFor(athlete, cfg.monthly))}</p>}

@@ -51,6 +51,7 @@ import ExternalRedirect from '@/components/ExternalRedirect';
 import { SITE_ASSESSMENT_URL } from '@/lib/valor';
 import RequireRole from '@/components/RequireRole';
 import RequireWaiver from '@/components/RequireWaiver';
+import RequireClassDays from '@/components/RequireClassDays';
 import WaiverLink from '@/pages/public/WaiverLink';
 import WaiverTeamLink from '@/pages/public/WaiverTeamLink';
 import AdminWaivers from '@/pages/admin/Waivers';
@@ -105,7 +106,10 @@ const AuthenticatedApp = () => {
         <Route element={<AppLayout />}>
           {/* settings.waiver.required = 'screen': unsigned families sign before Home (Account + Messages stay open) */}
           <Route element={<RequireWaiver />}>
-            <Route path="/" element={<HomeRoute />} />
+            {/* class days + time before the Jan 1 renewal (Valor 12/12/2026): settings.class_schedule.required */}
+            <Route element={<RequireClassDays />}>
+              <Route path="/" element={<HomeRoute />} />
+            </Route>
           </Route>
           {/* facility rentals: what's open and "request a time", for logins that belong to a renter */}
           <Route path="/facility" element={<FacilityRoute />} />
@@ -120,10 +124,12 @@ const AuthenticatedApp = () => {
             {/* included with enrollment: unpaid families get the enroll-and-pay screen */}
             <Route element={<RequireWaiver />}>
               <Route element={<RequireEnrollment />}>
-                <Route path="/workouts" element={<Workouts />} />
-                <Route path="/nutrition" element={<Nutrition />} />
-                <Route path="/progress" element={<ProgressPage />} />
-                <Route path="/workout/:workoutId" element={<WorkoutSession />} />
+                <Route element={<RequireClassDays />}>
+                  <Route path="/workouts" element={<Workouts />} />
+                  <Route path="/nutrition" element={<Nutrition />} />
+                  <Route path="/progress" element={<ProgressPage />} />
+                  <Route path="/workout/:workoutId" element={<WorkoutSession />} />
+                </Route>
               </Route>
             </Route>
           </Route>

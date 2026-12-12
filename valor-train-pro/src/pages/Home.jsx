@@ -25,8 +25,8 @@ import { money } from '@/lib/autopay';
 import { VALOR_EMAIL } from '@/lib/valor';
 import { callFn } from '@/api/supabaseClient';
 import { toast } from '@/components/ui/use-toast';
-import { describeClassDays, parseClassDays, perWeek, scheduleFrom } from '@/lib/classdays';
-import { cn } from '@/lib/utils';
+import { describeClassDays, fitsPlan } from '@/lib/classdays';
+import ClassDaysPicker, { initialPick, pickReady, saveClassDays } from '@/components/ClassDaysPicker';
 
 export default function Home() {
   const viewAs = useViewAs();
@@ -276,7 +276,7 @@ export default function Home() {
                   {/* which days they come (Corey 11/24): families pick, coaches see it on Today and the athlete page */}
                   {(paid || autopay || enrolledNoPack) && (
                     <ClassDays athlete={a} schedule={settings.classSchedule} readOnly={viewAs.isActive}
-                      perWeek={perWeek((settings.enrollment?.items || []).find((i) => i.key === autopay?.plan_key))}
+                      plan={(settings.enrollment?.items || []).find((i) => i.key === autopay?.plan_key) || null}
                       onSaved={(v) => setAthletes((ks) => ks.map((k) => (k.id === a.id ? { ...k, class_days: v } : k)))} />
                   )}
                   {/* Payments sit on Home only until autopay is set up (Omar 11/11/2026). After that the plan, Update card and Cancel live under Account; Home only speaks up when a charge fails. */}
@@ -331,33 +331,28 @@ function GiftCard({ cfg }) {
   );
 }
 
-/** "Which days is X coming?": day chips (as many as the plan's times a week) + one class time. */
-function ClassDays({ athlete, schedule, perWeek: n, readOnly, onSaved }) {
-  const sched = scheduleFrom(schedule);
-  const cur = parseClassDays(athlete.class_days);
+/** "Which days is X coming?": the plan's class times + that many days. Shown under each enrolled kid. */
+function ClassDays({ athlete, schedule, plan, readOnly, onSaved }) {
   const [editing, setEditing] = useState(false);
-  const [days, setDays] = useState(cur.days.filter((d) => sched.days.includes(d)));
-  const [slot, setSlot] = useState(sched.slots.some((s) => s.key === cur.slot) ? cur.slot : '');
+  const [pick, setPick] = useState(() => initialPick(athlete.class_days, schedule, plan));
   const [busy, setBusy] = useState(false);
   const has = !!athlete.class_days;
+  const fits = has && fitsPlan(athlete.class_days, schedule, plan);
   if (readOnly) return has ? <p className="text-sm"><span className="font-semibold">Class days:</span> {describeClassDays(athlete.class_days, schedule)}</p> : null;
-  if (has && !editing) {
+  if (fits && !editing) {
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <p><span className="font-semibold">Class days:</span> {describeClassDays(athlete.class_days, schedule)}</p>
-        <button type="button" onClick={() => setEditing(true)} className="text-xs font-medium text-primary hover:underline">Change days</button>
+        <button type="button" onClick={() => { setPick(initialPick(athlete.class_days, schedule, plan)); setEditing(true); }} className="text-xs font-medium text-primary hover:underline">Change days</button>
       </div>
     );
   }
-  const max = n || sched.days.length;
-  const toggle = (d) => setDays((xs) => (xs.includes(d) ? xs.filter((x) => x !== d) : xs.length >= max ? [...xs.slice(1), d] : [...xs, d]));
-  const ready = days.length > 0 && (!n || days.length === n) && slot;
   const save = async () => {
     setBusy(true);
     try {
-      const r = await callFn('class-days', { body: { athlete_id: athlete.id, days, slot } });
-      onSaved?.(r.class_days); setEditing(false);
-      toast({ title: 'Saved', description: `The coaches will see ${athlete.first_name} on ${describeClassDays(r.class_days, schedule)}.` });
+      const v = await saveClassDays(athlete.id, pick, plan?.key);
+      onSaved?.(v); setEditing(false);
+      toast({ title: 'Saved', description: `The coaches will see ${athlete.first_name} on ${describeClassDays(v, schedule)}.` });
     } catch (e) {
       toast({ title: 'Could not save the days', description: e.message });
     } finally { setBusy(false); }
@@ -366,25 +361,12 @@ function ClassDays({ athlete, schedule, perWeek: n, readOnly, onSaved }) {
     <div className="space-y-3 rounded-lg border border-primary/50 bg-primary/5 p-3">
       <div>
         <p className="text-sm font-semibold">Which days is {athlete.first_name} coming?</p>
-        <p className="text-xs text-muted-foreground">{n ? `Pick ${n} day${n === 1 ? '' : 's'} a week` : 'Pick the days'} and a class time, so the coaches know who's coming. You can change it any time.</p>
+        <p className="text-xs text-muted-foreground">{has && !fits ? `${athlete.first_name}'s days don't match the plan (${describeClassDays(athlete.class_days, schedule)}). ` : ''}Pick a class time and days so the coaches know who's coming. You can change it any time.</p>
       </div>
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Class days">
-        {sched.days.map((d) => (
-          <button key={d} type="button" aria-pressed={days.includes(d)} onClick={() => toggle(d)}
-            className={cn('min-h-[40px] min-w-[56px] rounded-full border px-3 text-sm font-semibold', days.includes(d) ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-background hover:border-primary/60')}>{d}</button>
-        ))}
-      </div>
-      <div className="space-y-1.5" role="radiogroup" aria-label="Class time">
-        {sched.slots.map((s) => (
-          <button key={s.key} type="button" role="radio" aria-checked={slot === s.key} onClick={() => setSlot(s.key)}
-            className={cn('flex w-full items-center justify-between gap-3 rounded-xl border bg-background px-3 py-2 text-left text-sm', slot === s.key ? 'border-2 border-primary bg-primary/5' : 'border-border hover:border-primary/40')}>
-            <span className="font-semibold">{s.time}</span><span className="text-xs text-muted-foreground">{s.who}</span>
-          </button>
-        ))}
-      </div>
+      <ClassDaysPicker schedule={schedule} plan={plan} value={pick} onChange={setPick} name={athlete.first_name} />
       <div className="flex gap-2">
-        <Button size="sm" disabled={!ready || busy} onClick={save}>{busy ? 'Saving…' : 'Save days'}</Button>
-        {has && <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>}
+        <Button size="sm" disabled={!pickReady(pick, plan) || busy} onClick={save}>{busy ? 'Saving…' : 'Save days'}</Button>
+        {fits && <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>}
       </div>
     </div>
   );

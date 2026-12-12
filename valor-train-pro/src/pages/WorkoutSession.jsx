@@ -12,6 +12,7 @@ import { athleteEntity } from '@/lib/viewAsScope';
 import { todayPT } from '@/lib/dates';
 
 const fmt = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+import { ValorOnlyNote } from '@/pages/Workouts';
 
 export default function WorkoutSession() {
   const { workoutId } = useParams();
@@ -158,6 +159,7 @@ export default function WorkoutSession() {
           <Check className="h-5 w-5" /> {saving ? 'Saving...' : 'Done'}
         </Button>
       )}
+      <ValorOnlyNote />
     </div>
   );
 }

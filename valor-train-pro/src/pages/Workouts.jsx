@@ -13,13 +13,31 @@ import { athleteEntity } from '@/lib/viewAsScope';
 import { todayPT } from '@/lib/dates';
 
 
+/** Mon..Sun of this week, Pacific time, as YYYY-MM-DD (same week the database unlocks). */
+function thisWeekPT() {
+  const today = todayPT();
+  const d = new Date(today + 'T12:00:00Z');
+  const back = (d.getUTCDay() + 6) % 7;
+  const mon = new Date(d.getTime() - back * 86400000);
+  const sun = new Date(mon.getTime() + 6 * 86400000);
+  return { start: mon.toISOString().slice(0, 10), end: sun.toISOString().slice(0, 10) };
+}
+const fmtRange = (a, b) => {
+  const f = (x) => new Date(x + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return `${f(a)} to ${f(b)}`;
+};
+
+/** Michael 12/12/2026: the program is Valor's. Shown under the workouts and on each workout. */
+export function ValorOnlyNote() {
+  return <p className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-center text-xs text-muted-foreground">These workouts are for Valor Sports Academy athletes only. Please don't share or post them.</p>;
+}
+
 export default function Workouts() {
   const [planWorkouts, setPlanWorkouts] = useState([]);
   const [customWorkouts, setCustomWorkouts] = useState([]);
   const [logs, setLogs] = useState([]);
   const [allMaxes, setAllMaxes] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [week, setWeek] = useState(1);
   const [athletes, setAthletes] = useState([]);
   const [who, setWho] = useState('all');
   const navigate = useNavigate();
@@ -53,23 +71,19 @@ export default function Workouts() {
       const first = kids.find((k) => plan.some((w) => w.athlete_id === k.id));
       if (first) setWho(first.id);
     }
-    const today = todayPT();
-    const weeks = [...new Set(plan.map((w) => w.week))].sort();
-    const current = weeks.find((w) => {
-      const ws = plan.filter((p) => p.week === w);
-      const min = Math.min(...ws.map((x) => x.date));
-      const max = Math.max(...ws.map((x) => x.date));
-      return today >= min && today <= max;
-    });
-    setWeek(current || weeks[0] || 1);
     setLoading(false);
   };
 
   useEffect(() => { if (!viewAs.isActive || viewAs.athlete) load(); }, [viewAs.isActive, viewAs.athlete]);
 
   const mine = useMemo(() => (who === 'all' ? planWorkouts : planWorkouts.filter((w) => w.athlete_id === who)), [planWorkouts, who]);
-  const weeks = useMemo(() => [...new Set(mine.map((w) => w.week))].sort((a, b) => a - b), [mine]);
-  const weekWorkouts = useMemo(() => mine.filter((w) => w.week === week), [mine, week]);
+  // Week by week (Michael 12/12/2026): only this week's workouts (Mon to Sun, Pacific), so nobody screenshots the
+  // whole program. The database already holds back later weeks from families (workouts_athlete_family_read);
+  // this also keeps staff in view-as seeing what the family sees.
+  const { start: weekStart, end: weekEnd } = thisWeekPT();
+  const weekWorkouts = useMemo(() => mine.filter((w) => w.date >= weekStart && w.date <= weekEnd), [mine, weekStart, weekEnd]);
+  const weekNums = [...new Set(weekWorkouts.map((w) => w.week).filter(Boolean))].sort((a, b) => a - b);
+  const programDone = mine.length > 0 && !weekWorkouts.length && mine.every((w) => w.date < weekStart);
 
   const dayOrder = { Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6, Sunday: 7 };
   const groupedDays = useMemo(() => {
@@ -105,28 +119,16 @@ export default function Workouts() {
         </div>
       )}
 
-      {/* Week selector */}
-      <div className="flex flex-wrap gap-2">
-        {weeks.map((w) => (
-          <button
-            key={w}
-            onClick={() => setWeek(w)}
-            className={cn(
-              'rounded-lg px-4 py-2 text-sm font-medium transition',
-              week === w ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'
-            )}
-          >
-            Week {w}
-          </button>
-        ))}
-      </div>
+      {weekWorkouts.length > 0 && (
+        <p className="text-sm font-semibold">This week{weekNums.length === 1 ? ` · week ${weekNums[0]}` : ''} <span className="font-normal text-muted-foreground">· {fmtRange(weekStart, weekEnd)}. Next week's workouts show up Monday.</span></p>
+      )}
 
       {loading ? (
         <div className="flex justify-center py-20">
           <div className="w-8 h-8 border-4 border-muted border-t-primary rounded-full animate-spin" />
         </div>
-      ) : weeks.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border py-12 text-center text-sm text-muted-foreground">No workouts yet. Your coach adds them here after the assessment.</p>
+      ) : !weekWorkouts.length ? (
+        <p className="rounded-xl border border-dashed border-border px-4 py-12 text-center text-sm text-muted-foreground">{programDone ? "No workouts this week. Your coach adds the next block here, and each week shows up on its Monday." : mine.length ? "This week's workouts show up here on Monday." : 'No workouts yet. Your coach adds them here after the assessment.'}</p>
       ) : (
         <div className="space-y-6">
           {groupedDays.map(({ day, label, workouts }) => (
@@ -144,6 +146,8 @@ export default function Workouts() {
           ))}
         </div>
       )}
+
+      {weekWorkouts.length > 0 && <ValorOnlyNote />}
 
       {/* Custom workouts */}
       {customWorkouts.length > 0 && (
