@@ -80,7 +80,7 @@ export default function RequireClassDays() {
     onSaved={() => qc.invalidateQueries({ queryKey: ['class-days-todo'] })} />;
 }
 
-function PickScreen({ item, count, schedule, canSkip, onSkip, onSaved }) {
+export function PickScreen({ item, count, schedule, canSkip, onSkip, onSaved }) {
   const { athlete: a, plan } = item;
   const [pick, setPick] = useState(() => initialPick(a.class_days, schedule, plan));
   const [busy, setBusy] = useState(false);
