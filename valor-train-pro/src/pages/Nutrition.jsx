@@ -118,13 +118,13 @@ export default function Nutrition() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="font-display text-2xl tracking-tight lg:text-3xl">Nutrition</h1>
           <p className="mt-1 text-sm text-muted-foreground">Log what you eat and watch your macros add up for the day.</p>
         </div>
         {!viewAs.isActive && (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <ScanFoodDialog onLogged={load} />
           <Dialog open={goalOpen} onOpenChange={setGoalOpen}>
             <DialogTrigger asChild>

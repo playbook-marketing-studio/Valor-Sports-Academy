@@ -44,7 +44,7 @@ export function autopayTerms(item, monthly = {}) {
     : monthly.first_month === 'half'
       ? `half price (${money(Math.round(item.amount_cents / 2))}) for the rest of ${monthName(now)}`
       : monthly.first_month === 'none'
-        ? `${cardSavedToday(monthly)} (${monthName(now)} is already paid)`
+        ? cardSavedToday(monthly)
         : `a prorated first payment for the rest of ${monthName(now)}`;
   const line = `${first}, then ${money(item.amount_cents)} on the 1st of every month.${commit ? ` ${commit}-month commitment, no cancellation fee.` : ''}`;
   return line.charAt(0).toUpperCase() + line.slice(1);
@@ -55,8 +55,8 @@ export function firstMonthNote(monthly = {}) {
   const now = new Date();
   if (ptDay(now) === 1) return `Charged on the 1st of each month, starting today for ${monthName(now)}.`;
   if (monthly.first_month === 'none') return Number(monthly.first_fee_cents) > 0
-    ? `Charged on the 1st of each month. Today is just ${money(Math.max(50, Number(monthly.first_fee_cents)))} to put the card on file; ${monthName(now)} is already paid.`
-    : `Charged on the 1st of each month. Nothing is charged today, your card is just saved; ${monthName(now)} is already paid.`;
+    ? `Today is just ${money(Math.max(50, Number(monthly.first_fee_cents)))} to put the card on file. Autopay starts on ${fmtPT(nextFirst(now))}, then the 1st of each month.`
+    : `Nothing is charged today, your card is just saved. Autopay starts on ${fmtPT(nextFirst(now))}, then the 1st of each month.`;
   if (monthly.first_month === 'half') return 'Charged on the 1st of each month; this month is half price.';
   return 'Charged on the 1st of each month; this month is prorated.';
 }
@@ -114,5 +114,5 @@ export function firstChargeTerms(item, monthly = {}, choice = 'first', date = ''
     const [y, m, d] = date.split('-').map(Number);
     return `${today}, then ${amt} on ${fmtPT(new Date(Date.UTC(y, m - 1, d, 17)))} and the ${ordinal(d)} of every month after.${tail}`;
   }
-  return `${today} (${monthName(now)} is already paid), then ${amt} on ${fmtPT(nextFirst(now))} and the 1st of every month.${tail}`;
+  return `${today}, then ${amt} on ${fmtPT(nextFirst(now))} and the 1st of every month.${tail}`;
 }
