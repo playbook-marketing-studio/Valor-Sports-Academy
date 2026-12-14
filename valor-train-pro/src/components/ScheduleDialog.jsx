@@ -4,7 +4,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/use-toast';
-import { mondayOf, rescheduleAssignment, weekdayName } from '@/lib/programs';
+import { firstWeek, mondayOf, rescheduleAssignment, weekdayName } from '@/lib/programs';
 import { todayPT } from '@/lib/dates';
 
 const addDays = (ymd, n) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -24,6 +24,7 @@ export default function ScheduleDialog({ open, onOpenChange, athlete, assignment
   if (!assignment || !template) return null;
 
   const monday = start ? mondayOf(start) : assignment.start_date;
+  const first = firstWeek(template);
   const thisMonday = mondayOf(todayPT());
   const weekNow = Math.floor((new Date(thisMonday) - new Date(monday)) / (7 * 86400000)) + 1;
   const setWeekNow = (n) => setStart(addDays(thisMonday, -(n - 1) * 7));
@@ -49,12 +50,12 @@ export default function ScheduleDialog({ open, onOpenChange, athlete, assignment
         <div className="space-y-4">
           <div className="space-y-1">
             <Label htmlFor="sd-week">Week this week</Label>
-            <select id="sd-week" value={weekNow >= 1 && weekNow <= template.weeks ? weekNow : ''} onChange={(e) => setWeekNow(Number(e.target.value))} className="h-11 w-full rounded-xl border border-input bg-transparent px-3 text-sm">
-              {weekNow < 1 && <option value="">Starts {fmt(monday)}</option>}
+            <select id="sd-week" value={weekNow >= first && weekNow <= template.weeks ? weekNow : ''} onChange={(e) => setWeekNow(Number(e.target.value))} className="h-11 w-full rounded-xl border border-input bg-transparent px-3 text-sm">
+              {weekNow < first && <option value="">Starts {fmt(addDays(monday, (first - 1) * 7))}</option>}
               {weekNow > template.weeks && <option value="">Finished</option>}
-              {Array.from({ length: template.weeks }, (_, i) => <option key={i + 1} value={i + 1}>Week {i + 1} of {template.weeks}</option>)}
+              {Array.from({ length: template.weeks - first + 1 }, (_, i) => <option key={first + i} value={first + i}>Week {first + i} of {template.weeks}</option>)}
             </select>
-            <p className="text-xs text-muted-foreground">Week 1 started {fmt(monday)}. Or pick a start date: <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} className="mt-1 h-10" /></p>
+            <p className="text-xs text-muted-foreground">Week {first} {first > 1 ? 'starts' : 'started'} {fmt(addDays(monday, (first - 1) * 7))}. Or pick that week's date: <Input type="date" value={addDays(monday, (first - 1) * 7)} onChange={(e) => e.target.value && setStart(addDays(mondayOf(e.target.value), -(first - 1) * 7))} className="mt-1 h-10" /></p>
           </div>
           <div className="space-y-2">
             <Label>Days {athlete.first_name} comes in</Label>

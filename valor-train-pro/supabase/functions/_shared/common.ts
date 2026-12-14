@@ -44,7 +44,7 @@ export function appOrigin(req: Request) {
 }
 
 /** One-time class/pack, or a monthly autopay plan when billing = "monthly" (Corey 10/19/2026; rules in billing.ts). */
-export type Item = { key: string; name: string; amount_cents: number; classes: number | null; expires_days: number | null; billing?: "monthly" };
+export type Item = { key: string; name: string; amount_cents: number; classes: number | null; expires_days: number | null; billing?: "monthly"; commitment_months?: number };
 export type EnrollmentConfig = { placeholder?: boolean; items: Item[]; monthly?: { first_month?: string; commitment_months?: number } };
 export async function enrollmentConfig(): Promise<EnrollmentConfig> {
   const { data } = await admin.from("settings").select("value").eq("key", "enrollment").maybeSingle();

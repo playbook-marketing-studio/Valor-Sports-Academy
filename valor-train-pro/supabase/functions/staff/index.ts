@@ -26,7 +26,7 @@
 import Stripe from "npm:stripe@17.7.0";
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import { admin, appOrigin, bad, cors, enrollmentConfig, json, userFromRequest } from "../_shared/common.ts";
-import { isMonthly, monthlySettings } from "../_shared/billing.ts";
+import { commitmentFor, isMonthly, monthlySettings } from "../_shared/billing.ts";
 import { stripeClient, takePayment } from "../_shared/checkout.ts";
 import { btn, esc, mailConfigured, sendMail, wrapHtml } from "../_shared/mail.ts";
 
@@ -214,10 +214,10 @@ async function billingPortal(req: Request, sub: Record<string, any>) {
 async function setCancel(userId: string, isStaff: boolean, sub: Record<string, any>, cancel: boolean) {
   if (!sub.stripe_subscription_id || !["active", "past_due"].includes(sub.status)) return bad("No active autopay to change", 409);
   if (cancel && !isStaff) {
-    const rules = monthlySettings(await enrollmentConfig() as any);
-    if (sub.paid_months < rules.commitment_months) {
-      const left = rules.commitment_months - sub.paid_months;
-      return bad(`Autopay has a ${rules.commitment_months}-month commitment. You can cancel after ${left} more payment${left === 1 ? "" : "s"}. Questions? Call or text 509-987-4612.`, 409);
+    const months = commitmentFor(await enrollmentConfig() as any, sub.plan_key);
+    if (sub.paid_months < months) {
+      const left = months - sub.paid_months;
+      return bad(`Autopay has a ${months}-month commitment. You can cancel after ${left} more payment${left === 1 ? "" : "s"}. Questions? Call or text 509-987-4612.`, 409);
     }
   }
   const updated = await stripeClient().subscriptions.update(sub.stripe_subscription_id, { cancel_at_period_end: cancel });

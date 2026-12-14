@@ -5,7 +5,7 @@ import { supabase } from '@/api/supabaseClient';
 import { useAuth } from '@/lib/AuthContext';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/use-toast';
-import { saveCoachLog } from '@/lib/programs';
+import { firstWeek, saveCoachLog } from '@/lib/programs';
 import { athleteName } from '@/lib/valor';
 import { latestMaxes } from '@/lib/maxes';
 import { cn } from '@/lib/utils';
@@ -43,7 +43,7 @@ export default function ClassLog() {
         const { data: asg } = await supabase.from('program_assignments').select('start_date').eq('template_id', t.id).order('start_date').limit(1);
         const start = asg?.[0]?.start_date;
         const wk = start ? Math.floor((new Date(ymd + 'T12:00:00Z') - new Date(start + 'T12:00:00Z')) / (7 * 86400000)) + 1 : 1;
-        p.set('week', String(Math.min(t.weeks, Math.max(1, wk))));
+        p.set('week', String(Math.min(t.weeks, Math.max(firstWeek(t), wk))));
       }
       if (!params.get('day')) {
         const wd = weekdayOf(ymd); // 1 = Monday
@@ -111,7 +111,7 @@ export default function ClassLog() {
         {tpl && tpl.days.map((d) => <button key={d.key} onClick={() => set('day', d.key)} className={cn('rounded-full px-3 py-1.5 text-sm font-medium', dayKey === d.key ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground')}>{d.label}</button>)}
         {tpl && (
           <select aria-label="Week" value={week || ''} onChange={(e) => set('week', e.target.value)} className="h-9 rounded-full border border-input bg-background px-3 text-sm">
-            {Array.from({ length: tpl.weeks }, (_, i) => i + 1).map((w) => <option key={w} value={w}>Week {w}</option>)}
+            {Array.from({ length: tpl.weeks - firstWeek(tpl) + 1 }, (_, i) => firstWeek(tpl) + i).map((w) => <option key={w} value={w}>Week {w}</option>)}
           </select>
         )}
       </div>

@@ -3,6 +3,14 @@ const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satur
 export const weekdayName = (n) => WEEKDAYS[(n - 1 + 7) % 7];
 const addDays = (ymd, n) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
+/** First week that has any exercise (1 for most programs; 5 for a "weeks 5-8" block). The assignment's
+ *  start_date is still week 1's Monday, so week N always lands on start + (N-1) weeks. */
+export function firstWeek(template) {
+  const ws = (template?.days || []).flatMap((d) => (d.exercises || []).flatMap((e) => e.weeks || []));
+  return ws.length ? Math.max(1, Math.min(...ws)) : 1;
+}
+export const shiftDays = (ymd, n) => addDays(ymd, n);
+
 /** Monday on or after today (local), as YYYY-MM-DD. */
 export function nextMonday(from = new Date()) {
   const d = new Date(from.getFullYear(), from.getMonth(), from.getDate());

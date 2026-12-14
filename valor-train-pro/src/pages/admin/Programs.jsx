@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/use-toast';
 import AssignProgramDialog from '@/components/AssignProgramDialog';
-import { resyncAssignments, weekdayName } from '@/lib/programs';
+import { firstWeek, resyncAssignments, weekdayName } from '@/lib/programs';
 import { athleteName } from '@/lib/valor';
 import { cn } from '@/lib/utils';
 import { EmptyState } from '@/components/vtp';
@@ -116,7 +116,7 @@ export function ProgramDetail() {
   const view = draft || t;
   const editing = !!draft;
   const day = view.days.find((d) => d.key === dayKey) || view.days[0];
-  const weeks = range(1, view.weeks);
+  const weeks = range(firstWeek(view), view.weeks);
   const blocks = day ? [...new Set(day.exercises.map(blockKey))] : [];
 
   // ── draft helpers ─────────────────────────────────────────────────────

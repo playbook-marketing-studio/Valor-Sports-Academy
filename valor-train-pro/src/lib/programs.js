@@ -3,7 +3,7 @@ import { supabase } from '@/api/supabaseClient';
 
 import { buildWorkouts } from './programs-core.js';
 import { todayPT } from './dates';
-export { weekdayName, nextMonday, mondayOf, parsePrescription, parseTarget, exercisesFor, buildWorkouts } from './programs-core.js';
+export { firstWeek, shiftDays, weekdayName, nextMonday, mondayOf, parsePrescription, parseTarget, exercisesFor, buildWorkouts } from './programs-core.js';
 
 /** Put athletes on a program. Returns { assigned, skipped } (skipped = already on it). */
 export async function assignProgram(template, athleteIds, startMonday, weekdayOverrides = {}) {

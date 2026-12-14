@@ -24,6 +24,13 @@ export function monthlySettings(cfg: EnrollmentConfig & { monthly?: Partial<Mont
   };
 }
 export const isMonthly = (item?: Item & { billing?: string }) => item?.billing === "monthly";
+/** Months a parent must pay before cancelling this plan: the plan's own commitment_months when set
+ *  (QB school: 0, Omar 12/13/2026), else the shared settings.enrollment.monthly.commitment_months. */
+export function commitmentFor(cfg: EnrollmentConfig & { monthly?: Partial<MonthlySettings> }, planKey?: string | null): number {
+  const own = (cfg.items || []).find((i) => i.key === planKey)?.commitment_months;
+  if (own !== undefined && own !== null && Number.isFinite(Number(own))) return Math.max(0, Number(own));
+  return monthlySettings(cfg).commitment_months;
+}
 
 /** Pacific calendar parts of an instant. */
 function ptParts(d: Date) {

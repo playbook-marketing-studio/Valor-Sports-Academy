@@ -4,6 +4,14 @@ import { toast } from '@/components/ui/use-toast';
 import { VALOR_PHONE } from '@/lib/valor';
 
 export const isMonthlyItem = (item) => item?.billing === 'monthly';
+/** Months before a parent can cancel: the plan's own commitment_months when set (QB school: 0), else the shared one. Same rule as the server's commitmentFor. */
+export function commitmentFor(item, monthly = {}) {
+  const own = item?.commitment_months;
+  if (own !== undefined && own !== null && own !== '' && Number.isFinite(Number(own))) return Math.max(0, Number(own));
+  return Number(monthly.commitment_months ?? 3);
+}
+/** Same, from a subscription row and the enrollment settings. */
+export const subCommitment = (sub, cfg) => commitmentFor((cfg?.items || []).find((i) => i.key === sub?.plan_key), cfg?.monthly);
 export const money = (c) => `$${((c || 0) / 100).toFixed((c || 0) % 100 ? 2 : 0)}`;
 export const fmtDay = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 const TZ = 'America/Los_Angeles';
@@ -30,7 +38,7 @@ export const monthlyFor = (athlete, monthly = {}) => (athlete?.app_signup_at ? {
 /** The one-line terms shown before someone starts autopay. */
 export function autopayTerms(item, monthly = {}) {
   const now = new Date();
-  const commit = Number(monthly.commitment_months ?? 3);
+  const commit = commitmentFor(item, monthly);
   const first = ptDay(now) === 1
     ? `${money(item.amount_cents)} today for ${monthName(now)}`
     : monthly.first_month === 'half'
@@ -97,7 +105,7 @@ export function firstChargeTerms(item, monthly = {}, choice = 'first', date = ''
   const amt = money(item.amount_cents);
   const feeCents = Number(monthly.first_fee_cents) > 0 ? Math.max(50, Number(monthly.first_fee_cents)) : 0;
   const today = feeCents ? `${money(feeCents)} today to put the card on file` : 'Nothing today, the card is saved';
-  const commit = Number(monthly.commitment_months ?? 3);
+  const commit = commitmentFor(item, monthly);
   const tail = commit ? ` ${commit}-month commitment, no cancellation fee.` : '';
   if (ptDay(now) === 1 && choice !== 'date') return `${amt} today for ${monthName(now)}, then ${amt} on the 1st of every month.${tail}`;
   if (choice === 'now') return `${amt} today for the rest of ${monthName(now)}, then ${amt} on the 1st of every month.${tail}`;

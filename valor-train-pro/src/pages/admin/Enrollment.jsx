@@ -16,7 +16,8 @@ const blankNum = (v) => (v === '' || v == null ? null : Number(v));
 
 /**
  * settings.enrollment = { placeholder, note, items: [{ key, name, amount_cents, classes, expires_days, billing? }],
- *                         monthly: { first_month: 'prorate'|'half', commitment_months } }
+ *                         monthly: { first_month: 'prorate'|'half'|'none', commitment_months } }
+ *   an item may carry its own commitment_months (QB school: 0), kept on save
  * One-time items are classes and packs bought at the front desk. billing 'monthly' items are autopay:
  * charged on the 1st, classes = per month (Corey 10/19/2026). The drop-in stays one-time.
  */
@@ -99,7 +100,7 @@ export default function AdminEnrollment() {
       const e = data?.value || {};
       setCfg({
         placeholder: !!e.placeholder, note: e.note || '',
-        monthly: { first_month: e.monthly?.first_month === 'half' ? 'half' : 'prorate', commitment_months: e.monthly?.commitment_months ?? 3 },
+        monthly: { ...(e.monthly || {}), first_month: ['half', 'none'].includes(e.monthly?.first_month) ? e.monthly.first_month : 'prorate', commitment_months: e.monthly?.commitment_months ?? 3 },
         items: (e.items || []).map((x) => ({ ...x, price: ((x.amount_cents || 0) / 100).toString(), classes: x.classes ?? '', expires_days: x.expires_days ?? '', monthly: x.billing === 'monthly' })),
       });
     });
@@ -109,10 +110,11 @@ export default function AdminEnrollment() {
 
   const upd = (i, k, v) => setCfg((c) => ({ ...c, items: c.items.map((x, j) => (j === i ? { ...x, [k]: v } : x)) }));
   const save = async () => {
-    const items = cfg.items.filter((x) => x.name.trim()).map((x) => ({
-      key: x.key || slug(x.name), name: x.name.trim(), amount_cents: Math.round(Number(x.price) * 100),
-      classes: blankNum(x.classes), expires_days: x.monthly ? null : blankNum(x.expires_days),
-      ...(x.monthly ? { billing: 'monthly' } : {}),
+    // keep fields this page doesn't edit (a plan's own commitment_months, ...); drop only the form-only ones
+    const items = cfg.items.filter((x) => x.name.trim()).map(({ price, monthly, billing: _billing, ...x }) => ({
+      ...x, key: x.key || slug(x.name), name: x.name.trim(), amount_cents: Math.round(Number(price) * 100),
+      classes: blankNum(x.classes), expires_days: monthly ? null : blankNum(x.expires_days),
+      ...(monthly ? { billing: 'monthly' } : {}),
     }));
     if (!items.length || items.some((x) => !Number.isFinite(x.amount_cents) || x.amount_cents < 50)) return toast({ title: 'Each item needs a name and a price of at least $0.50' });
     if (items.some((x) => (x.classes !== null && !(x.classes > 0)) || (x.expires_days !== null && !(x.expires_days > 0)))) return toast({ title: 'Classes and expiry must be blank or a positive number' });
@@ -121,7 +123,7 @@ export default function AdminEnrollment() {
     setBusy(true);
     const { error } = await supabase.from('settings').upsert({ key: 'enrollment', updated_at: new Date().toISOString(), value: {
       placeholder: cfg.placeholder, note: cfg.placeholder ? cfg.note : '', items,
-      monthly: { first_month: cfg.monthly.first_month, commitment_months: commitment },
+      monthly: { ...cfg.monthly, commitment_months: commitment },
     } });
     setBusy(false);
     if (error) return toast({ title: 'Could not save', description: error.message });
@@ -216,12 +218,14 @@ export default function AdminEnrollment() {
                 <span><span className="font-medium">Prorated.</span> <span className="text-muted-foreground">They pay for the days left in the month (signing up on the 20th of a 31-day month about 39% of the price), then full price on the 1st.</span></span></label>
               <label className="flex cursor-pointer items-start gap-2"><input type="radio" name="first" className="mt-1 h-4 w-4 accent-[hsl(var(--primary))]" checked={cfg.monthly.first_month === 'half'} onChange={() => setCfg({ ...cfg, monthly: { ...cfg.monthly, first_month: 'half' } })} />
                 <span><span className="font-medium">Half price.</span> <span className="text-muted-foreground">A flat half month whenever they join, then full price on the 1st.</span></span></label>
+              <label className="flex cursor-pointer items-start gap-2"><input type="radio" name="first" className="mt-1 h-4 w-4 accent-[hsl(var(--primary))]" checked={cfg.monthly.first_month === 'none'} onChange={() => setCfg({ ...cfg, monthly: { ...cfg.monthly, first_month: 'none' } })} />
+                <span><span className="font-medium">Nothing today.</span> <span className="text-muted-foreground">The card is saved with no charge (for families who already paid this month), first charge on the 1st.</span></span></label>
               <p className="text-xs text-muted-foreground">Either way, the first month's classes match the weeks left (2x a week, joining with 2 weeks left = 4 classes).</p>
             </div>
             <div className="space-y-1">
               <Label htmlFor="commit" className="font-semibold">Commitment (full months)</Label>
               <Input id="commit" inputMode="numeric" className="w-24" value={cfg.monthly.commitment_months} onChange={(e) => setCfg({ ...cfg, monthly: { ...cfg.monthly, commitment_months: e.target.value } })} />
-              <p className="text-xs text-muted-foreground">No fee. Parents can cancel in the app once this many full months are paid. Coaches can stop anyone's autopay any time from the athlete page.</p>
+              <p className="text-xs text-muted-foreground">No fee. Parents can cancel in the app once this many full months are paid. Coaches can stop anyone's autopay any time from the athlete page.{cfg.items.some((x) => x.commitment_months !== undefined && x.commitment_months !== null) ? ` Plans with their own commitment keep it: ${cfg.items.filter((x) => x.commitment_months !== undefined && x.commitment_months !== null).map((x) => `${x.name} ${Number(x.commitment_months) ? `${x.commitment_months} months` : 'none'}`).join(', ')}.` : ''}</p>
             </div>
           </CardContent>
         </Card>

@@ -33,10 +33,10 @@ export default function WorkoutDayCard({ workout, latest1rm, isCompleted, onLog 
               <div key={i} className="flex items-center gap-3 px-5 py-3">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-bold text-primary">{i + 1}</span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium">{ex.name}{ex.group && ex.group !== 'primary' && <span className="ml-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{ex.group}</span>}</p>
-                  {ex.notes && ex.notes !== ex.target && <p className="truncate text-xs text-muted-foreground">{ex.notes}</p>}
+                  <p className="font-medium leading-snug">{ex.name}{ex.group && ex.group !== 'primary' && <span className="ml-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{ex.group}</span>}</p>
+                  {ex.notes && ex.notes !== ex.target && <p className="text-xs text-muted-foreground">{ex.notes}</p>}
                 </div>
-                <div className="flex items-center gap-2 text-sm">
+                <div className="flex max-w-[48%] shrink-0 items-center gap-2 text-right text-sm">
                   {ex.target && !ex.intensity
                     ? <span className="rounded-md bg-muted px-2 py-1 font-medium">{ex.sets ? `${ex.sets} sets · ` : ''}{ex.target}</span>
                     : ex.sets || ex.reps ? <span className="rounded-md bg-muted px-2 py-1 font-medium">{ex.sets}×{ex.reps}</span> : null}
