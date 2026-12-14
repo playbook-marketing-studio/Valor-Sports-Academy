@@ -56,6 +56,8 @@ import WaiverLink from '@/pages/public/WaiverLink';
 import WaiverTeamLink from '@/pages/public/WaiverTeamLink';
 import AdminWaivers from '@/pages/admin/Waivers';
 import GiftRedeem from '@/pages/public/GiftRedeem';
+import Clinic from '@/pages/public/Clinic';
+import AdminClinic from '@/pages/admin/Clinic';
 import GiftBuy from '@/pages/GiftBuy';
 import GiftVoucher from '@/pages/GiftVoucher';
 
@@ -102,6 +104,8 @@ const AuthenticatedApp = () => {
       {/* Gift codes (Black Friday 2026): the voucher's QR / the gift email land here. Works signed out. */}
       <Route path="/gift" element={<GiftRedeem />} />
       <Route path="/gift/:code" element={<GiftRedeem />} />
+      {/* One clinic link for the Instagram DM (O-line clinic, 12/14/2026): pick a day, log in or sign up, pay. Works signed out. */}
+      <Route path="/clinic/:key" element={<Clinic />} />
       <Route element={<ProtectedRoute unauthenticatedElement={<Navigate to="/login" replace />} />}>
         <Route element={<AppLayout />}>
           {/* settings.waiver.required = 'screen': unsigned families sign before Home (Account + Messages stay open) */}
@@ -138,6 +142,7 @@ const AuthenticatedApp = () => {
             <Route path="/admin/athletes" element={<AdminAthletes />} />
             <Route path="/admin/athletes/:id" element={<AthleteDetail />} />
             <Route path="/admin/enrollment" element={<AdminEnrollment />} />
+            <Route path="/admin/clinic" element={<AdminClinic />} />
             <Route path="/admin/programs" element={<ProgramsList />} />
             <Route path="/admin/programs/:id" element={<ProgramDetail />} />
             <Route path="/admin/log" element={<ClassLog />} />
