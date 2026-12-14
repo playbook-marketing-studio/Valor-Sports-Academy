@@ -6,8 +6,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/use-toast';
-import { assignProgram, firstWeek, mondayOf, nextMonday, shiftDays, weekdayName } from '@/lib/programs';
+import { assignProgram, assignRoster, firstWeek, mondayOf, nextMonday, shiftDays, weekdayName } from '@/lib/programs';
 import { athleteName } from '@/lib/valor';
+import { cn } from '@/lib/utils';
 
 /** Put one or more athletes on a program from a start Monday. Pass `template` to lock the program, or `initialTemplateId` to preselect it while still letting staff change it; pass `athleteIds` to preselect athletes. */
 export default function AssignProgramDialog({ open, onOpenChange, template: fixedTemplate = null, athleteIds = [], initialTemplateId = '', onDone }) {
@@ -18,20 +19,33 @@ export default function AssignProgramDialog({ open, onOpenChange, template: fixe
   const [start, setStart] = useState(nextMonday());
   const [overrides, setOverrides] = useState({});
   const [busy, setBusy] = useState(false);
+  const [q, setQ] = useState('');
 
   useEffect(() => {
     if (!open) return;
-    setPicked(new Set(athleteIds)); setStart(nextMonday()); setOverrides({});
+    setPicked(new Set(athleteIds)); setStart(nextMonday()); setOverrides({}); setQ(''); setAthletes([]);
     setTemplateId(fixedTemplate?.id || initialTemplateId || '');
     supabase.from('program_templates').select('*').order('created_at').then(({ data }) => setTemplates(data || []));
-    supabase.from('athletes').select('id, first_name, last_name, season, sport, archived_at').is('archived_at', null).order('first_name').then(({ data }) => setAthletes(data || []));
+    assignRoster().then(setAthletes).catch((e) => toast({ title: 'Could not load athletes', description: e.message }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const template = fixedTemplate || templates.find((t) => t.id === templateId);
   const first = firstWeek(template);
   const toggle = (id) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const shown = athletes.filter((a) => !template?.season || !a.season || a.season === template.season || picked.has(a.id));
+  // everyone (12/14: the season filter hid kids); type to search. Kids already on this program can't be picked twice.
+  const onIt = (a) => !!template && a.programs.some((p) => p.template_id === template.id);
+  const shown = athletes.filter((a) => !q.trim() || athleteName(a).toLowerCase().includes(q.trim().toLowerCase()));
+  // one tap picks a group: everyone on a monthly plan, or everyone on another program (moving kids to the next block)
+  const groups = [];
+  const add = (key, label, a) => { let g = groups.find((x) => x.key === key); if (!g) groups.push(g = { key, label, ids: [] }); g.ids.push(a.id); };
+  for (const a of athletes) {
+    if (onIt(a)) continue;
+    if (a.plan) add(`plan:${a.plan.key}`, a.plan.name, a);
+    for (const p of a.programs) if (p.template_id !== template?.id) add(`prog:${p.template_id}`, `On ${p.name}`, a);
+  }
+  groups.sort((x, y) => (x.key < y.key ? -1 : 1));
+  const addGroup = (g) => setPicked((s) => { const n = new Set(s); g.ids.forEach((id) => n.add(id)); return n; });
 
   const go = async () => {
     if (!template || !picked.size) return;
@@ -72,20 +86,44 @@ export default function AssignProgramDialog({ open, onOpenChange, template: fixe
               </div>
             ))}
           </div>
-          {!athleteIds.length || athleteIds.length > 1 || athletes.length ? (
-            <div className="space-y-1">
-              <Label>Athletes {template?.season ? <span className="font-normal text-muted-foreground">({template.season === 'in_season' ? 'in-season' : 'off-season'} and unset shown)</span> : null}</Label>
-              <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-border p-2">
-                {shown.map((a) => (
-                  <label key={a.id} className="flex items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted">
-                    <input type="checkbox" checked={picked.has(a.id)} onChange={() => toggle(a.id)} />
-                    {athleteName(a)} <span className="text-xs text-muted-foreground">{[a.sport, a.season === 'in_season' ? 'in-season' : a.season === 'off_season' ? 'off-season' : ''].filter(Boolean).join(' · ')}</span>
-                  </label>
-                ))}
-                {!shown.length && <p className="p-2 text-xs text-muted-foreground">No athletes yet.</p>}
-              </div>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="ap-q">Athletes</Label>
+              {picked.size > 0 && <button type="button" onClick={() => setPicked(new Set())} className="text-xs text-muted-foreground underline">Clear ({picked.size})</button>}
             </div>
-          ) : null}
+            {groups.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                <span className="w-full text-[11px] text-muted-foreground">Add a whole group:</span>
+                {groups.map((g) => (
+                  <button key={g.key} type="button" onClick={() => addGroup(g)} className="rounded-full border border-primary/50 bg-primary/5 px-3 py-1.5 text-xs font-semibold hover:bg-primary/10">+ {g.label} ({g.ids.length})</button>
+                ))}
+              </div>
+            )}
+            <Input id="ap-q" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name" autoComplete="off" />
+            <div className="max-h-[42vh] space-y-1 overflow-y-auto rounded-lg border border-border p-1.5">
+              {!athletes.length && <p className="flex items-center gap-2 p-2 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" /> Loading athletes…</p>}
+              {shown.map((a) => {
+                const already = onIt(a);
+                const others = a.programs.filter((p) => p.template_id !== template?.id);
+                return (
+                  <label key={a.id} className={cn('flex min-h-[44px] items-start gap-3 rounded-md px-2 py-1.5 text-sm', already ? 'opacity-60' : 'cursor-pointer hover:bg-muted', picked.has(a.id) && 'bg-primary/5')}>
+                    <input type="checkbox" className="mt-1 h-4 w-4" checked={already || picked.has(a.id)} disabled={already} onChange={() => toggle(a.id)} />
+                    <span className="min-w-0">
+                      <span className="font-medium">{athleteName(a)}</span>{a.age ? <span className="text-muted-foreground"> · {a.age}</span> : null}
+                      <span className="block text-xs text-muted-foreground">
+                        {already ? 'Already on this program' : [
+                          a.plan ? `${a.plan.name}${a.plan.failed ? ' (payment failed)' : ''}` : a.paying ? 'Class pack' : 'Not paying',
+                          ...others.map((p) => `on ${p.name}`),
+                        ].join(' · ')}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+              {athletes.length > 0 && !shown.length && <p className="p-2 text-xs text-muted-foreground">Nobody by that name.</p>}
+            </div>
+            <p className="text-[11px] text-muted-foreground">A program opens the app's workouts for that athlete, even if they aren't paying.</p>
+          </div>
         </div>
         <DialogFooter><Button onClick={go} disabled={busy || !template || !picked.size}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : `Assign to ${picked.size}`}</Button></DialogFooter>
       </DialogContent>

@@ -3,6 +3,7 @@ import { supabase } from '@/api/supabaseClient';
 
 import { buildWorkouts } from './programs-core.js';
 import { todayPT } from './dates';
+import { countsAsEnrollment } from './valor';
 export { firstWeek, shiftDays, weekdayName, nextMonday, mondayOf, parsePrescription, parseTarget, exercisesFor, buildWorkouts } from './programs-core.js';
 
 /** Put athletes on a program. Returns { assigned, skipped } (skipped = already on it). */
@@ -20,6 +21,36 @@ export async function assignProgram(template, athleteIds, startMonday, weekdayOv
     assigned++;
   }
   return { assigned, skipped: already.size };
+}
+
+/** Take one athlete off a program. Their workouts from it go with it (same as Remove on the athlete's Training tab). */
+export async function removeAssignment(assignmentId) {
+  const { error } = await supabase.from('program_assignments').delete().eq('id', assignmentId);
+  if (error) throw error;
+}
+
+/**
+ * Everyone a coach could put on a program (12/14/2026, "make it easy for them to assign and remove"): each
+ * athlete with their monthly plan (active or payment failed), whether anything paid is active, and the programs
+ * they're on. A program on its own opens the app's workouts, so the picker shows who isn't paying.
+ */
+export async function assignRoster() {
+  const [{ data: kids }, { data: subs }, { data: pays }, { data: asgs }] = await Promise.all([
+    supabase.from('athletes').select('id, first_name, last_name, age, season, sport').is('archived_at', null).order('first_name'),
+    supabase.from('subscriptions').select('athlete_id, plan_key, plan_name, status').in('status', ['active', 'past_due']),
+    supabase.from('payments').select('athlete_id, status, covers_until, classes_total, classes_used').eq('status', 'paid'),
+    supabase.from('program_assignments').select('id, athlete_id, template_id, template:program_templates(name)'),
+  ]);
+  const plan = new Map((subs || []).map((x) => [x.athlete_id, { key: x.plan_key, name: x.plan_name, failed: x.status === 'past_due' }]));
+  const paid = new Set((pays || []).filter(countsAsEnrollment).map((x) => x.athlete_id));
+  const progs = new Map();
+  for (const a of asgs || []) {
+    if (!progs.has(a.athlete_id)) progs.set(a.athlete_id, []);
+    progs.get(a.athlete_id).push({ assignment_id: a.id, template_id: a.template_id, name: a.template?.name || 'Program' });
+  }
+  return (kids || []).map((k) => ({
+    ...k, plan: plan.get(k.id) || null, paying: (plan.has(k.id) && !plan.get(k.id).failed) || paid.has(k.id), programs: progs.get(k.id) || [],
+  }));
 }
 
 /**

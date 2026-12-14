@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Copy, Loader2, Pencil, Plus, Trash2, UserPlus } from 'lucide-react';
+import { ArrowLeft, Copy, Loader2, Pencil, Plus, Trash2, UserPlus, X } from 'lucide-react';
 import { supabase } from '@/api/supabaseClient';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/use-toast';
 import AssignProgramDialog from '@/components/AssignProgramDialog';
-import { firstWeek, resyncAssignments, weekdayName } from '@/lib/programs';
+import { firstWeek, removeAssignment, resyncAssignments, weekdayName } from '@/lib/programs';
 import { athleteName } from '@/lib/valor';
 import { cn } from '@/lib/utils';
 import { EmptyState } from '@/components/vtp';
@@ -186,8 +186,25 @@ export function ProgramDetail() {
     if (error) return toast({ title: 'Could not duplicate', description: error.message });
     navigate(`/admin/programs/${data.id}?edit=1`);
   };
+  // take athletes off right here (12/14/2026); before, it was only on each athlete's Training tab
+  const takeOff = async (a) => {
+    if (!window.confirm(`Take ${athleteName(a.athlete)} off ${t.name}? Their workouts from it are removed; anything already logged stays in their history.`)) return;
+    setBusy(a.id);
+    try { await removeAssignment(a.id); toast({ title: `${a.athlete.first_name} is off ${t.name}` }); await load(); }
+    catch (e) { toast({ title: 'Could not remove', description: e.message }); }
+    setBusy('');
+  };
+  const removeAll = async () => {
+    if (!window.confirm(`Take all ${assigned.length} athletes off ${t.name}? Their workouts from it are removed; anything already logged stays in their history.`)) return;
+    setBusy('all');
+    let n = 0;
+    try { for (const a of assigned) { await removeAssignment(a.id); n++; } toast({ title: `${n} athlete${n === 1 ? '' : 's'} taken off ${t.name}` }); }
+    catch (e) { toast({ title: `Took ${n} off, then hit a problem`, description: e.message }); }
+    await load();
+    setBusy('');
+  };
   const remove = async () => {
-    if (assigned.length) return toast({ title: `${assigned.length} athlete${assigned.length === 1 ? ' is' : 's are'} on this program`, description: 'Take them off it first (Remove on their Training tab), then delete.' });
+    if (assigned.length) return toast({ title: `${assigned.length} athlete${assigned.length === 1 ? ' is' : 's are'} on this program`, description: 'Take them off it first (the X next to each name, or Take everyone off), then delete.' });
     if (!window.confirm(`Delete ${t.name}?`)) return;
     const { error } = await supabase.from('program_templates').delete().eq('id', t.id);
     if (error) return toast({ title: 'Could not delete', description: error.message });
@@ -228,7 +245,6 @@ export function ProgramDetail() {
               <Button variant="outline" size="sm" className="gap-1" onClick={duplicate}><Copy className="h-3 w-3" /> Duplicate</Button>
               <Button variant="outline" size="sm" className="gap-1 hover:border-destructive hover:text-destructive" onClick={remove}><Trash2 className="h-3 w-3" /> Delete</Button>
               <Button asChild variant="outline" size="sm"><Link to={`/admin/log?program=${t.id}`}>Class log</Link></Button>
-              <Button size="sm" className="gap-2" onClick={() => setAssignOpen(true)}><UserPlus className="h-4 w-4" /> Assign athletes</Button>
             </>
           )}
         </div>
@@ -236,9 +252,26 @@ export function ProgramDetail() {
       {busy === 'sync' && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Updating athletes' upcoming workouts…</p>}
 
       {!editing && (
-        <Card><CardContent className="flex flex-wrap items-center gap-2 p-4 text-sm">
-          <span className="font-semibold">On this program:</span>
-          {assigned.length ? assigned.map((a) => <Link key={a.id} to={`/admin/athletes/${a.athlete.id}`} className="rounded-full bg-muted px-3 py-1 hover:bg-primary/10">{athleteName(a.athlete)} <span className="text-xs text-muted-foreground">from {new Date(a.start_date + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span></Link>) : <span className="text-muted-foreground">nobody yet</span>}
+        <Card><CardContent className="space-y-3 p-4 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold">On this program ({assigned.length})</span>
+            <div className="flex flex-wrap gap-2">
+              {assigned.length > 1 && <Button size="sm" variant="ghost" className="text-muted-foreground hover:text-destructive" disabled={!!busy} onClick={removeAll}>Take everyone off</Button>}
+              <Button size="sm" className="gap-2" onClick={() => setAssignOpen(true)}><UserPlus className="h-4 w-4" /> Add athletes</Button>
+            </div>
+          </div>
+          {assigned.length ? (
+            <div className="flex flex-wrap gap-2">
+              {assigned.map((a) => (
+                <span key={a.id} className="inline-flex items-center rounded-full bg-muted pl-3 hover:bg-primary/10">
+                  <Link to={`/admin/athletes/${a.athlete.id}`} className="py-1.5">{athleteName(a.athlete)} <span className="text-xs text-muted-foreground">from {new Date(a.start_date + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span></Link>
+                  <button type="button" onClick={() => takeOff(a)} disabled={!!busy} aria-label={`Take ${athleteName(a.athlete)} off this program`} className="ml-1 flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:text-destructive">
+                    {busy === a.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-4 w-4" />}
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : <p className="text-muted-foreground">Nobody yet. Tap Add athletes.</p>}
         </CardContent></Card>
       )}
 

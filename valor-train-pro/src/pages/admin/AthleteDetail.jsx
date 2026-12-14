@@ -538,7 +538,7 @@ function TrainingTab({ athlete, recKey, cfg }) {
               <Link to={`/admin/programs/${a.template.id}`} className="text-primary hover:underline">{a.template.name}</Link>
               <span className="text-xs text-muted-foreground">from {new Date(a.start_date + 'T12:00:00').toLocaleDateString()}</span>
               <Button size="sm" variant="outline" className="h-9 gap-1" onClick={() => setScheduling(a)}><Pencil className="h-3 w-3" /> Change days or week</Button>
-              <button onClick={() => unassign(a)} className="text-xs text-muted-foreground hover:text-destructive">Remove</button>
+              <Button size="sm" variant="ghost" className="h-9 text-muted-foreground hover:text-destructive" onClick={() => unassign(a)}>Take off program</Button>
             </p>
           )) : <p className="mt-1 text-muted-foreground">Not on a program. Assign one, or build workouts by hand.</p>}
         </div>
