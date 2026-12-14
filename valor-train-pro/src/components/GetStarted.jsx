@@ -13,7 +13,7 @@ import { SITE_ASSESSMENT_URL, VALOR_EMAIL } from '@/lib/valor';
  *  - A kid on file with this email as the parent email: "Email me the link" proves the inbox, then the kid connects.
  *  - Otherwise "Who's training?": adds the athlete to this login, and Home's plan card + checkout show right away.
  */
-export default function GetStarted({ onAdded, promo = '' }) {
+export default function GetStarted({ onAdded, promo = '', copy = null }) {
   const [status, setStatus] = useState(null); // null loading | {match}
   const [sent, setSent] = useState(null); // email the link went to
   const [busy, setBusy] = useState(false);
@@ -56,10 +56,11 @@ export default function GetStarted({ onAdded, promo = '' }) {
     );
   }
 
-  return <WhoIsTraining onAdded={onAdded} promo={promo} />;
+  return <WhoIsTraining onAdded={onAdded} promo={promo} copy={copy} />;
 }
 
-function WhoIsTraining({ onAdded, promo = '' }) {
+/** copy (the clinic page, 12/14): { title, blurb, cta } in place of the plan wording. */
+export function WhoIsTraining({ onAdded, promo = '', copy = null }) {
   const [role, setRole] = useState('');
   const [f, setF] = useState({ first_name: '', last_name: '', age: '', sport: '', phone: '', parent_name: '', parent_phone: '' });
   const [busy, setBusy] = useState(false);
@@ -81,8 +82,8 @@ function WhoIsTraining({ onAdded, promo = '' }) {
   return (
     <div className="space-y-4 rounded-xl border border-border bg-card p-5">
       <div>
-        <h2 className="font-display text-2xl">Who's training?</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Add your athlete to pick a plan and pay right here. New to Valor? Your first assessment is free.</p>
+        <h2 className="font-display text-2xl">{copy?.title || "Who's training?"}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">{copy?.blurb || 'Add your athlete to pick a plan and pay right here. New to Valor? Your first assessment is free.'}</p>
         {promo && <p className="mt-2 text-sm font-semibold text-primary">{promo}</p>}
       </div>
       <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Who is signing up">
@@ -109,10 +110,10 @@ function WhoIsTraining({ onAdded, promo = '' }) {
               </div>
             </div>
           )}
-          <Button type="submit" className="w-full" disabled={busy || !f.first_name.trim()}>{busy ? 'One moment…' : 'Next: pick a plan'}</Button>
+          <Button type="submit" className="w-full" disabled={busy || !f.first_name.trim()}>{busy ? 'One moment…' : (copy?.cta || 'Next: pick a plan')}</Button>
         </form>
       )}
-      <p className="text-xs text-muted-foreground">Want to try it first? <a href={SITE_ASSESSMENT_URL} className="font-medium text-primary hover:underline">Book a free assessment</a>. Questions? Email <span className="font-medium text-foreground">{VALOR_EMAIL}</span>.</p>
+      {!copy && <p className="text-xs text-muted-foreground">Want to try it first? <a href={SITE_ASSESSMENT_URL} className="font-medium text-primary hover:underline">Book a free assessment</a>. Questions? Email <span className="font-medium text-foreground">{VALOR_EMAIL}</span>.</p>}
     </div>
   );
 }

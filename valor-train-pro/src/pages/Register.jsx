@@ -49,7 +49,7 @@ export default function Register() {
       footer={
         <>
           Already have an account?{" "}
-          <Link to="/login" className="text-primary font-medium hover:underline">Log in</Link>
+          <Link to={"/login" + (safeReturnTo() !== "/" ? "?returnTo=" + encodeURIComponent(safeReturnTo()) : "")} className="text-primary font-medium hover:underline">Log in</Link>
           <br />
           New to Valor?{" "}
           <a href={SITE_ASSESSMENT_URL} className="text-primary font-medium hover:underline">Book a free assessment</a>

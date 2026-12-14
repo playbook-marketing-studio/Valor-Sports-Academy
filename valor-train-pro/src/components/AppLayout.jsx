@@ -4,6 +4,7 @@ import {
   Dumbbell, Apple, TrendingUp, LogOut, ClipboardList, Users, Tag, BookOpen,
   NotebookPen, CalendarCheck, Eye, Plus, MoreHorizontal, HelpCircle, Home as HomeIcon, MessageCircle,
   Wallet, CalendarClock, Receipt, FileSignature,
+  Megaphone,
 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 import { cn } from '@/lib/utils';
@@ -43,6 +44,7 @@ const adminNavFull = [
   { to: '/admin/invoicing', label: 'Invoicing', icon: Receipt },
   { to: '/admin/log', label: 'Class log', icon: NotebookPen },
   { to: '/admin/enrollment', label: 'Enrollment', icon: Tag },
+  { to: '/admin/clinic', label: 'Clinic sign-ups', icon: Megaphone },
   { to: '/admin/waivers', label: 'Waivers', icon: FileSignature },
   { to: '/admin/view-as-athlete', label: 'View as athlete', icon: Eye },
 ];
@@ -197,6 +199,7 @@ export default function AppLayout() {
                 { to: '/admin/invoicing', label: 'Invoicing', icon: Receipt },
                 { to: '/admin/log', label: 'Class log', icon: NotebookPen },
                 { to: '/admin/enrollment', label: 'Enrollment', icon: Tag },
+                { to: '/admin/clinic', label: 'Clinic sign-ups', icon: Megaphone },
                 { to: '/admin/waivers', label: 'Waivers', icon: FileSignature },
                 { to: '/admin/view-as-athlete', label: 'View as athlete', icon: Eye },
               ].map((item) => (
