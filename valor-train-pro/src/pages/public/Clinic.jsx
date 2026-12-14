@@ -8,7 +8,7 @@ import { toast } from '@/components/ui/use-toast';
 import { useAuth } from '@/lib/AuthContext';
 import { cn } from '@/lib/utils';
 import { VALOR_EMAIL, VALOR_PHONE } from '@/lib/valor';
-import { clinicFn, money } from '@/lib/clinic';
+import { clinicFn, forgetClinic, money, rememberClinic } from '@/lib/clinic';
 import GetStarted, { WhoIsTraining } from '@/components/GetStarted';
 import { useMyWaivers } from '@/components/RequireWaiver';
 import { SignWaiverForm } from '@/components/waiver/Waiver';
@@ -31,7 +31,8 @@ export default function Clinic() {
 
   useEffect(() => {
     setErr(''); setInfo(null);
-    clinicFn({ action: 'info', clinic: key }).then(setInfo).catch((e) => setErr(e.message));
+    clinicFn({ action: 'info', clinic: key }).then(setInfo)
+      .catch((e) => setErr(/fetch|network|load failed/i.test(e.message) ? "We couldn't load the clinic. Check your connection and try again." : e.message));
   }, [key]);
 
   const doneId = params.get('done');
@@ -40,7 +41,7 @@ export default function Clinic() {
 
   if (err) {
     return (
-      <PublicLayout title="Clinic sign-ups are closed" subtitle={err}>
+      <PublicLayout title={/connection/.test(err) ? 'Something went wrong' : 'Clinic sign-ups are closed'} subtitle={err}>
         <p className="text-sm">Questions? Call or text Valor at {VALOR_PHONE}, or email {VALOR_EMAIL}.</p>
       </PublicLayout>
     );
@@ -149,7 +150,7 @@ function WhoIsComing({ clinicKey, day }) {
   if (!mine) return <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
 
   const copy = { title: "Who's coming?", blurb: `Add your athlete for ${day.name}${day.grades ? ` (${day.grades})` : ''}.`, cta: 'Next' };
-  if (!mine.athletes.length) return <GetStarted onAdded={added} copy={copy} />;
+  if (!mine.athletes.length) { rememberClinic(`/clinic/${clinicKey}?day=${day.key}`); return <GetStarted onAdded={added} copy={copy} />; }
 
   const signedUp = (a) => mine.signups.some((s) => s.athlete_id === a.id && s.day_key === day.key);
   const chosen = mine.athletes.find((a) => a.id === pick);
@@ -226,6 +227,7 @@ function Done({ clinicKey, id }) {
     clinicFn({ action: 'confirm', id }).then((r) => {
       if (stop) return;
       setS(r);
+      if (r.status === 'paid') forgetClinic();
       if (r.status === 'pending' && tries < 6) setTimeout(() => !stop && setTries((n) => n + 1), 2000);
     }).catch((e) => !stop && setErr(e.message));
     return () => { stop = true; };
