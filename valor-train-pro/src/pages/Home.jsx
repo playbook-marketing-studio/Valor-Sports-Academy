@@ -122,6 +122,11 @@ export default function Home() {
   const hasMonthly = (settings?.enrollment?.items || []).some(isMonthlyItem);
   // kids with no autopay and no active paid pack: the rollout email sends their parents here to start autopay
   const needsPlan = athletes.filter((a) => !currentSub(subs.filter((x) => x.athlete_id === a.id)) && !enrolledPays.some((x) => x.athlete_id === a.id));
+  const showPlanCard = !viewAs.isActive && hasMonthly && needsPlan.length > 0;
+  // 12/14/2026 (Omar: two places to pay for one kid was confusing): a kid listed in "Set up your monthly plan" gets
+  // no second picker on their own card, just a pointer up to it.
+  const pickAbove = (a) => showPlanCard && needsPlan.some((x) => x.id === a.id);
+  const toPlanCard = () => document.getElementById('pick-plan')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
 
   return (
@@ -150,8 +155,8 @@ export default function Home() {
       {!viewAs.isActive && user?.role !== 'admin' && !loading && <GiftCard cfg={settings.enrollment} />}
 
       {/* The move off UpperHand (10/21/2026): the login email says "tap Start autopay", so it's the first thing they see */}
-      {!viewAs.isActive && hasMonthly && needsPlan.length > 0 && (
-        <div className="space-y-3 rounded-xl border border-primary/60 bg-primary/5 p-4">
+      {showPlanCard && (
+        <div id="pick-plan" className="scroll-mt-24 space-y-3 rounded-xl border border-primary/60 bg-primary/5 p-4">
           <div>
             <h2 className="font-display text-2xl">Set up your monthly plan</h2>
             <p className="mt-1 text-sm text-muted-foreground">{needsPlan.every((a) => a.app_signup_at) ? `Pick a plan so ${needsPlan.map((a) => a.first_name).join(' and ')} can start training.` : `One step left: start autopay so ${needsPlan.map((a) => a.first_name).join(' and ')} keep${needsPlan.length === 1 ? 's' : ''} training.`} {firstMonthNote(needsPlan.every((a) => a.app_signup_at) ? monthlyFor(needsPlan[0], settings.enrollment?.monthly) : settings.enrollment?.monthly)}</p>
@@ -268,8 +273,9 @@ export default function Home() {
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
                     {enrolledNoPack ? <p><span className="font-semibold text-success">Enrolled.</span> {a.first_name} is in a class at Valor. Workouts, nutrition and their training plan are unlocked.</p>
                       : paid ? <p><span className="font-semibold text-success">Enrolled.</span> {left == null ? 'Unlimited classes' : `${left} class${left === 1 ? '' : 'es'} left`}{paid.covers_until ? `, good through ${new Date(paid.covers_until).toLocaleDateString()}` : ''}. Workouts, nutrition and their training plan are unlocked.</p>
+                      : pickAbove(a) ? <p>{lapsed ? `${a.first_name}'s classes are used up or expired.` : `${a.first_name} isn't enrolled yet.`} <button type="button" onClick={toPlanCard} className="font-semibold text-primary hover:underline">Pick a plan above</button> to unlock workouts, nutrition and their training plan.</p>
                       : <p>{lapsed ? `${a.first_name}'s classes are used up or expired. Buy more` : `Enroll ${a.first_name}`} to unlock workouts, nutrition and their training plan.</p>}
-                    {!paid && (!enrolledNoPack || hasMonthly) && !autopay && !viewAs.isActive && <EnrollButton compact athlete={a} cfg={settings.enrollment} recommendedKey={as?.recommended_plan || suggestedPlanKey(a, settings.enrollment)} label={lapsed ? 'Buy more classes' : undefined} />}
+                    {!paid && (!enrolledNoPack || hasMonthly) && !autopay && !viewAs.isActive && !pickAbove(a) && <EnrollButton compact athlete={a} cfg={settings.enrollment} recommendedKey={as?.recommended_plan || suggestedPlanKey(a, settings.enrollment)} label={lapsed ? 'Buy more classes' : undefined} />}
                   </div>
                   {/* already on a plan or a pack: add one-time classes on top (Black Friday 2026, Omar 11/27); autopay is untouched */}
                   {(paid || autopay || (enrolledNoPack && !hasMonthly)) && !viewAs.isActive && <AddClasses athlete={a} cfg={settings.enrollment} />}

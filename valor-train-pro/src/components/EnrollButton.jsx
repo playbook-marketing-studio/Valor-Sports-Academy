@@ -83,7 +83,7 @@ export default function EnrollButton({ athlete, cfg, recommendedKey, coachPick, 
         </div>
       )}
       {many && compact && !initial && (
-        <select aria-label={`Plan for ${athlete.first_name}`} value={key} onChange={(e) => setKey(e.target.value)} className="h-9 rounded-full border border-input bg-background px-3 text-sm">
+        <select aria-label={`Plan for ${athlete.first_name}`} value={key} onChange={(e) => setKey(e.target.value)} className="h-9 w-full min-w-0 max-w-full truncate rounded-full border border-input bg-background px-3 text-sm sm:w-auto">
           <option value="">Pick a plan</option>
           {items.map((p) => <option key={p.key} value={p.key}>{p.name} · {priceLabel(p)}</option>)}
         </select>
