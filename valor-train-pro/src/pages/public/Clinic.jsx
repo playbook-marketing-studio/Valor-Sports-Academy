@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, CheckCircle2, ChevronLeft, Loader2, Plus } from 'lucide-react';
+import { CalendarDays, Check, CheckCircle2, ChevronLeft, Loader2, Plus } from 'lucide-react';
 import { callFn } from '@/api/supabaseClient';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/use-toast';
 import { useAuth } from '@/lib/AuthContext';
 import { cn } from '@/lib/utils';
 import { VALOR_EMAIL, VALOR_PHONE } from '@/lib/valor';
-import { clinicFn, forgetClinic, money, rememberClinic } from '@/lib/clinic';
+import { CLINIC_PAGES, clinicFn, forgetClinic, money, rememberClinic } from '@/lib/clinic';
 import GetStarted, { WhoIsTraining } from '@/components/GetStarted';
 import { useMyWaivers } from '@/components/RequireWaiver';
 import { SignWaiverForm } from '@/components/waiver/Waiver';
@@ -49,10 +49,19 @@ export default function Clinic() {
   if (!info) return <div className="flex justify-center py-24"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   if (doneId && isAuthenticated) return <Done clinicKey={key} id={doneId} />;
 
+  const page = !day ? CLINIC_PAGES[key] : null;
+  const top = page?.photo ? (
+    <div className="mb-5 overflow-hidden rounded-[22px] border border-border">
+      <img src={page.photo} alt={page.photoAlt || ''} width={900} height={688} className="aspect-[900/688] w-full object-cover" />
+    </div>
+  ) : null;
   return (
-    <PublicLayout title={info.title} subtitle={info.blurb}>
+    <PublicLayout title={page?.headline || info.title} subtitle={page?.sub || info.blurb} top={top}>
       {!day ? (
-        <DayList days={info.days} onPick={pickDay} canceled={!!params.get('canceled')} />
+        <>
+          {page && <ClinicPitch page={page} days={info.days} />}
+          <DayList days={info.days} onPick={pickDay} canceled={!!params.get('canceled')} cta={page?.cta} />
+        </>
       ) : (
         <div className="space-y-5">
           <button type="button" onClick={() => pickDay(null)} className="-ml-1 flex items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground">
@@ -75,7 +84,26 @@ export default function Clinic() {
   );
 }
 
-function DayList({ days, onPick, canceled }) {
+const ptHour = (iso) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)).replace(':00', '');
+
+function ClinicPitch({ page, days }) {
+  const cap = days.find((d) => typeof d.cap === 'number' && d.cap > 0)?.cap;
+  return (
+    <div className="mb-5 space-y-4">
+      <p className="text-[15px] leading-relaxed">{page.body}</p>
+      <ul className="space-y-2">
+        {page.points.map((p) => (
+          <li key={p} className="flex items-start gap-2.5 text-sm font-semibold">
+            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"><Check className="h-3 w-3" /></span>{p}
+          </li>
+        ))}
+      </ul>
+      <p className="rounded-lg bg-primary/10 px-3 py-2 text-sm font-semibold text-primary">{cap ? `${cap} spots per day. ` : ''}{page.oneTime}</p>
+    </div>
+  );
+}
+
+function DayList({ days, onPick, canceled, cta }) {
   if (!days.length) return <p className="text-sm">No days are open right now. Call or text Valor at {VALOR_PHONE}.</p>;
   return (
     <div className="space-y-3">
@@ -95,12 +123,12 @@ function DayList({ days, onPick, canceled }) {
               <p className="shrink-0 font-display text-2xl">{money(d.amount_cents)}</p>
             </div>
             <p className={cn('mt-3 rounded-full py-2.5 text-center text-sm font-semibold', off ? 'bg-muted text-muted-foreground' : 'bg-primary text-primary-foreground')}>
-              {d.full ? 'Full' : !d.open ? 'Sign-ups closed' : `Sign up for ${d.name.split(',')[0]}`}
+              {d.full ? 'Full' : !d.open ? 'Sign-ups closed' : cta || `Sign up for ${d.name.split(',')[0]}`}
             </p>
           </button>
         );
       })}
-      <p className="pt-1 text-xs text-muted-foreground">{money(days[0].amount_cents)} per athlete, paid once. Two athletes in different grades? Sign up one, then the other.</p>
+      <p className="pt-1 text-xs text-muted-foreground">{money(days[0].amount_cents)} per athlete, paid once. Two athletes in different grades? Sign up one, then the other.{days[0].closes_at ? ` Sign-ups close at ${ptHour(days[0].closes_at)} the day of.` : ''}</p>
     </div>
   );
 }

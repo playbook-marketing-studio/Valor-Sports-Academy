@@ -43,7 +43,7 @@ async function takenByDay(c: Clinic) {
 const publicDay = (d: ClinicDay, taken: number) => ({
   key: d.key, date: d.date, start: d.start, end: d.end || null, grades: d.grades || "", amount_cents: d.amount_cents,
   name: dayName(d), time: timeRange(d), label: dayLabel(d), closes_at: closesAt(d).toISOString(),
-  open: isOpen(d), full: isFull(d, taken),
+  open: isOpen(d), full: isFull(d, taken), cap: typeof d.cap === "number" && d.cap > 0 ? d.cap : null,
 });
 
 async function staffTo(testOnly: boolean) {
