@@ -676,3 +676,39 @@ html { scroll-padding-top: 92px; }
   .feature__media, .bio__media { aspect-ratio: 3/2; }
   .plate { aspect-ratio: 4/5; }
 }
+
+/* ===================================================================
+   O-LINE CLINIC (Dec 29 + 30, 2026): top banner, homepage section, /programs card.
+   Everything hides once html.clinic-over is set (see the inline script by the banner).
+   =================================================================== */
+.clinic-over .clinic-bar, .clinic-over .clinic-sec { display: none !important; }
+.clinic-bar { position: relative; z-index: 51; display:flex; align-items:center; justify-content:center; gap: 10px 22px; flex-wrap: wrap; background: var(--red); color:#fff; padding: 11px var(--pad); font-size: .92rem; font-weight: 600; line-height: 1.3; text-align:center; transition: background .25s ease; }
+.clinic-bar:hover { background: var(--red-deep); }
+.clinic-bar b { font-weight: 800; }
+.clinic-bar__dot { opacity: .6; padding-inline: 4px; }
+.clinic-bar__cta { display:inline-flex; align-items:center; gap:6px; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; font-size: .78rem; border-bottom: 2px solid rgba(255,255,255,.7); padding-bottom: 1px; white-space: nowrap; }
+.clinic-feature .feature__media { aspect-ratio: 4/3; }
+.clinic-feature .feature__media img { object-position: center 20%; }
+.clinic-feature h2 { color:#fff; }
+.clinic-feature .feature__body p { color:#cbc5ba; }
+.clinic-days { margin-top: 26px; border-bottom: 1px solid rgba(255,255,255,.16); }
+.clinic-days div { display:flex; justify-content:space-between; align-items:baseline; gap:16px; padding: 13px 0; border-top: 1px solid rgba(255,255,255,.16); }
+.clinic-days span { font-weight:800; letter-spacing:.1em; font-size:.82rem; color:#cbc5ba; text-transform:uppercase; }
+.clinic-days b { font-family: var(--display); font-weight:400; font-size:1.25rem; color:#fff; white-space:nowrap; }
+.clinic-feature .feature__body p.clinic-cta { display:flex; align-items:center; flex-wrap:wrap; gap: 14px 22px; margin-top: 30px; }
+.clinic-cta span { font-size:.95rem; color:#cbc5ba; max-width: 26ch; line-height:1.4; }
+.clinic-card { display:grid; grid-template-columns: 1.25fr 1fr; background: var(--ink); border-radius: var(--r); overflow:hidden; color:#fff; }
+.clinic-card__body { padding: clamp(26px,4vw,42px); }
+.clinic-card__media { position:relative; min-height: 260px; }
+.clinic-card__media img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position: center 20%; }
+@media (max-width: 860px) {
+  .clinic-card { grid-template-columns: 1fr; }
+  .clinic-card__media { order:-1; min-height: 0; aspect-ratio: 16/10; }
+}
+@media (max-width: 640px) {
+  .clinic-bar { font-size: .84rem; padding-block: 9px; gap: 4px 14px; }
+  .clinic-bar__more { display:none; }
+  .clinic-bar__cta { font-size: .72rem; }
+  .clinic-days span { font-size: .74rem; letter-spacing:.06em; }
+  .clinic-days b { font-size: 1.1rem; }
+}
