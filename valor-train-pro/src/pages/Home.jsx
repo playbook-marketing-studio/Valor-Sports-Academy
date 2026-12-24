@@ -21,6 +21,7 @@ import { WaiverBanner } from '@/components/RequireWaiver';
 import { Gift, Plus, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { giftItem, oneTimeItems, pendingCode, promoLine } from '@/lib/gifts';
+import ClinicBanner from '@/components/ClinicBanner';
 import { money } from '@/lib/autopay';
 import { VALOR_EMAIL } from '@/lib/valor';
 import { callFn } from '@/api/supabaseClient';
@@ -145,6 +146,9 @@ export default function Home() {
 
       {!viewAs.isActive && <NewMessagesCard />}
       {!viewAs.isActive && <WaiverBanner />}
+
+      {/* the O-line clinic for families already in the app (Omar 12/21/2026); takes itself down when sign-ups close */}
+      {!viewAs.isActive && user?.role !== 'admin' && <ClinicBanner />}
 
       {/* a gift code they opened before signing in (GiftRedeem remembers it) */}
       {!viewAs.isActive && user?.role !== 'admin' && pendingCode() && (

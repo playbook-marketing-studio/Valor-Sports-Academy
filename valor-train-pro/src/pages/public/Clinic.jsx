@@ -18,7 +18,8 @@ import PublicLayout from './PublicLayout';
  * One link for a clinic (Omar 12/14/2026: the O-line clinic, sent from an Instagram auto-DM).
  * /clinic/:key            → the days, each with its date, time, grades and price
  * /clinic/:key?day=K      → that day: create a login or log in (both come back here), pick the athlete
- *                           (or add one), sign the waiver if they're new, then Stripe Checkout for that day only
+ *                           (or add one), sign the waiver if they're new, then Stripe Checkout for that day only.
+ *                           Siblings on the same day: pick them all and pay once (12/23/2026), when fn clinic says multi
  * /clinic/:key?done=ID    → Stripe's success page: "You're in", and "Sign up another athlete" for a sibling
  * Works signed out. No plan list on the way, and the clinic never becomes class credit (fn clinic).
  */
@@ -76,7 +77,7 @@ export default function Clinic() {
           ) : user?.role === 'admin' ? (
             <p className="text-sm text-muted-foreground">You're signed in as staff, so there's nothing to pay here. <Link to="/admin/clinic" className="font-medium text-primary underline">See who signed up</Link>.</p>
           ) : (
-            <WhoIsComing clinicKey={key} day={day} />
+            <WhoIsComing clinicKey={key} day={day} multi={!!info.multi} />
           )}
         </div>
       )}
@@ -128,7 +129,7 @@ function DayList({ days, onPick, canceled, cta }) {
           </button>
         );
       })}
-      <p className="pt-1 text-xs text-muted-foreground">{money(days[0].amount_cents)} per athlete, paid once. Two athletes in different grades? Sign up one, then the other.{days[0].closes_at ? ` Sign-ups close at ${ptHour(days[0].closes_at)} the day of.` : ''}</p>
+      <p className="pt-1 text-xs text-muted-foreground">{money(days[0].amount_cents)} per athlete, paid once. Two athletes on the same day? Pick them both and pay together. Different grades? Sign up one day, then the other.{days[0].closes_at ? ` Sign-ups close at ${ptHour(days[0].closes_at)} the day of.` : ''}</p>
     </div>
   );
 }
@@ -158,38 +159,56 @@ function SignInFirst({ clinicKey, day }) {
   );
 }
 
-function WhoIsComing({ clinicKey, day }) {
+const listNames = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+function WhoIsComing({ clinicKey, day, multi }) {
   const qc = useQueryClient();
   const { user } = useAuth();
   const [mine, setMine] = useState(null);
-  const [pick, setPick] = useState('');
+  const [picks, setPicks] = useState([]);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const { data: waivers } = useMyWaivers();
 
-  const load = useCallback(() => clinicFn({ action: 'mine', clinic: clinicKey }).then((m) => {
+  // after a load: keep what's still pickable; with one athlete left to sign up, pick them (an athlete just added is picked too)
+  const load = useCallback((alsoPick) => clinicFn({ action: 'mine', clinic: clinicKey }).then((m) => {
+    const before = alsoPick ? new Set((alsoPick.before || []).map((a) => a.id)) : null;
     setMine(m);
     const free = m.athletes.filter((a) => !m.signups.some((s) => s.athlete_id === a.id && s.day_key === day.key));
-    setPick((p) => (free.some((a) => a.id === p) ? p : free.length === 1 ? free[0].id : ''));
-  }).catch((e) => { toast({ title: 'Could not load your athletes', description: e.message }); setMine({ athletes: [], signups: [] }); }), [clinicKey, day.key]);
+    const fresh = before ? free.filter((a) => !before.has(a.id)).map((a) => a.id) : [];
+    setPicks((p) => {
+      const kept = p.filter((id) => free.some((a) => a.id === id));
+      const next = multi ? [...new Set([...kept, ...fresh])] : (fresh.length ? fresh.slice(0, 1) : kept.slice(0, 1));
+      return next.length ? next : free.length === 1 ? [free[0].id] : [];
+    });
+  }).catch((e) => { toast({ title: 'Could not load your athletes', description: e.message }); setMine({ athletes: [], signups: [] }); }), [clinicKey, day.key, multi]);
   useEffect(() => { load(); }, [load]);
 
-  const added = async () => { setAdding(false); await qc.invalidateQueries({ queryKey: ['waiver-mine'] }); await load(); };
+  const added = async () => { setAdding(false); await qc.invalidateQueries({ queryKey: ['waiver-mine'] }); await load({ before: mine?.athletes || [] }); };
   if (!mine) return <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
 
   const copy = { title: "Who's coming?", blurb: `Add your athlete for ${day.name}${day.grades ? ` (${day.grades})` : ''}.`, cta: 'Next' };
   if (!mine.athletes.length) { rememberClinic(`/clinic/${clinicKey}?day=${day.key}`); return <GetStarted onAdded={added} copy={copy} />; }
 
   const signedUp = (a) => mine.signups.some((s) => s.athlete_id === a.id && s.day_key === day.key);
-  const chosen = mine.athletes.find((a) => a.id === pick);
-  const w = (waivers?.athletes || []).find((a) => a.id === pick);
-  const mustSign = !!(waivers?.waiver && w && !w.signature && w.must_sign);
+  const chosen = mine.athletes.filter((a) => picks.includes(a.id));
+  const waiverOf = (id) => (waivers?.athletes || []).find((a) => a.id === id);
+  // one waiver at a time: the first picked athlete who still needs one
+  const toSign = waivers?.waiver ? chosen.find((a) => { const w = waiverOf(a.id); return w && !w.signature && w.must_sign; }) : null;
+  const w = toSign ? waiverOf(toSign.id) : null;
+  const names = chosen.map((a) => a.first_name);
+  const canAdd = mine.athletes.length < 4;
 
+  const toggle = (id) => {
+    setAdding(false);
+    setPicks((p) => (multi ? (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]) : [id]));
+  };
   const pay = async () => {
     setBusy(true);
     try {
-      const r = await clinicFn({ action: 'checkout', clinic: clinicKey, day: day.key, athlete_id: pick });
-      if (r.already) { toast({ title: `${chosen.first_name} is already signed up for ${day.name}` }); await load(); setBusy(false); return; }
+      const ids = chosen.map((a) => a.id);
+      const r = await clinicFn({ action: 'checkout', clinic: clinicKey, day: day.key, athlete_id: ids[0], ...(multi ? { athlete_ids: ids } : {}) });
+      if (r.already) { toast({ title: `${chosen.length === 1 ? `${names[0]} is` : 'Someone you picked is'} already signed up for ${day.name}` }); await load(); setBusy(false); return; }
       if (r.configured === false) { toast({ title: 'Online payment is not set up yet', description: `Call or text Valor at ${VALOR_PHONE}.` }); setBusy(false); return; }
       window.location.href = r.url;
     } catch (e) {
@@ -198,48 +217,54 @@ function WhoIsComing({ clinicKey, day }) {
     }
   };
   const sign = async (p) => {
-    await callFn('waiver', { body: { action: 'sign', athlete_id: pick, ...p } });
+    await callFn('waiver', { body: { action: 'sign', athlete_id: toSign.id, ...p } });
     await qc.invalidateQueries({ queryKey: ['waiver-mine'] });
   };
+  const several = multi && mine.athletes.filter((a) => !signedUp(a)).length > 1;
 
   return (
     <div className="space-y-4">
-      <div className="space-y-2" role="radiogroup" aria-label="Who's coming">
-        <p className="text-sm font-semibold">Who's coming?</p>
+      <div className="space-y-2" role={multi ? 'group' : 'radiogroup'} aria-label="Who's coming">
+        <p className="text-sm font-semibold">Who's coming?{several && <span className="font-normal text-muted-foreground"> Pick everyone coming this day.</span>}</p>
         {mine.athletes.map((a) => {
           const done = signedUp(a);
+          const on = picks.includes(a.id);
           return (
-            <button key={a.id} type="button" role="radio" aria-checked={pick === a.id} disabled={done} onClick={() => { setPick(a.id); setAdding(false); }}
+            <button key={a.id} type="button" {...(multi ? { 'aria-pressed': on } : { role: 'radio', 'aria-checked': on })} disabled={done} onClick={() => toggle(a.id)}
               className={cn('flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border px-4 text-left text-sm font-semibold transition',
-                done ? 'border-border text-muted-foreground' : pick === a.id ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-background hover:border-primary/60')}>
+                done ? 'border-border text-muted-foreground' : on ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-background hover:border-primary/60')}>
               <span>{[a.first_name, a.last_name].filter(Boolean).join(' ')}</span>
-              {done && <span className="flex items-center gap-1 text-xs font-semibold text-success"><CheckCircle2 className="h-4 w-4" /> Signed up</span>}
+              {done ? <span className="flex items-center gap-1 text-xs font-semibold text-success"><CheckCircle2 className="h-4 w-4" /> Signed up</span>
+                : on && multi ? <Check className="h-4 w-4 shrink-0" /> : null}
             </button>
           );
         })}
-        {!adding && <button type="button" onClick={() => { setAdding(true); setPick(''); }} className="flex items-center gap-1 pt-1 text-sm font-medium text-primary"><Plus className="h-4 w-4" /> Add another athlete</button>}
+        {!adding && canAdd && <button type="button" onClick={() => { setAdding(true); if (!multi) setPicks([]); }} className="flex min-h-[44px] items-center gap-1 text-sm font-medium text-primary"><Plus className="h-4 w-4" /> Add another athlete</button>}
       </div>
 
       {adding && <WhoIsTraining onAdded={added} copy={copy} />}
 
-      {chosen && mustSign && (
+      {!adding && toSign && (
         <div className="space-y-3 border-t border-border pt-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-primary">Before you pay</p>
-            <h2 className="font-display text-2xl">Sign {chosen.first_name}'s waiver</h2>
+            <h2 className="font-display text-2xl">Sign {toSign.first_name}'s waiver</h2>
             <p className="mt-1 text-sm text-muted-foreground">Every athlete at Valor needs one on file. Read it through, then sign at the bottom.</p>
           </div>
-          <SignWaiverForm key={chosen.id} waiver={waivers.waiver} athlete={w} defaultName={w.own_login ? [w.first_name, w.last_name].filter(Boolean).join(' ') : (user?.full_name || '')} onSign={sign} />
+          <SignWaiverForm key={toSign.id} waiver={waivers.waiver} athlete={w} defaultName={w.own_login ? [w.first_name, w.last_name].filter(Boolean).join(' ') : (user?.full_name || '')} onSign={sign} />
         </div>
       )}
 
-      {chosen && !mustSign && (
-        <Button className="h-12 w-full text-base" disabled={busy} onClick={pay}>
-          {busy ? 'One moment…' : `Pay ${money(day.amount_cents)} for ${chosen.first_name}`}
-        </Button>
+      {!adding && chosen.length > 0 && !toSign && (
+        <div className="space-y-1.5">
+          <Button className="h-12 w-full text-base" disabled={busy} onClick={pay}>
+            {busy ? 'One moment…' : `Pay ${money(day.amount_cents * chosen.length)} for ${listNames(names)}`}
+          </Button>
+          {chosen.length > 1 && <p className="text-center text-xs text-muted-foreground">{money(day.amount_cents)} each, one payment.</p>}
+        </div>
       )}
-      {!chosen && !adding && mine.athletes.every(signedUp) && (
-        <p className="text-sm">Everyone on your login is signed up for {day.name}. <button type="button" className="font-medium text-primary underline" onClick={() => setAdding(true)}>Add another athlete</button></p>
+      {!chosen.length && !adding && mine.athletes.every(signedUp) && (
+        <p className="text-sm">Everyone on your login is signed up for {day.name}.{canAdd && <> <button type="button" className="font-medium text-primary underline" onClick={() => setAdding(true)}>Add another athlete</button></>}</p>
       )}
     </div>
   );
@@ -281,7 +306,7 @@ function Done({ clinicKey, id }) {
       <div className="flex items-start gap-3">
         <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-success" />
         <div className="text-sm">
-          <p className="font-semibold">{s.first_name} is signed up for the {s.clinic_title}.</p>
+          <p className="font-semibold">{s.names?.length > 1 ? `${listNames(s.names)} are` : `${s.first_name} is`} signed up for the {s.clinic_title}.</p>
           <p className="mt-1">{s.day_label}</p>
           <p className="mt-2 text-muted-foreground">Your receipt is on its way to your email. See you there! Questions? Call or text Valor at {VALOR_PHONE}.</p>
         </div>

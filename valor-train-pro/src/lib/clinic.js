@@ -23,8 +23,10 @@ export const CLINIC_PAGES = {
     headline: 'Train with a former NFL lineman',
     sub: 'One-time O-line clinic with Coach Sebastian. One hour. $30.',
     body: "Coach Sebastian went from the Pasco Bulldogs to Minot State to the NFL. Now he's back home, and for one hour he's coaching your athlete on the same stance, footwork and hands he learned at the highest level.",
-    points: ['Small group, real reps', "Coached by someone who's played on Sundays", 'Built for linemen, K through 12th'],
+    points: ['Small group, real reps', "Coached by someone who's played on Sundays", 'Built for linemen, K through college'],
     oneTime: "Don't miss out.",
     cta: 'Save a spot',
+    // the card on the app's Home (12/23/2026): current families sign up from inside the app
+    banner: { kicker: 'Winter break clinic', title: 'O-line clinic with Coach Sebastian', cta: 'Save a spot' },
   },
 };

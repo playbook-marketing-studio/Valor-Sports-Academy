@@ -8,7 +8,10 @@
 //   POST {action:"info", clinic}                (no login) → title, blurb, days with open/full
 //   POST {action:"mine", clinic}                → this login's athletes + their sign-ups for this clinic
 //   POST {action:"checkout", clinic, day, athlete_id} → Stripe Checkout (one-time) for that day, that athlete
-//   POST {action:"confirm", id}                 (the parent) → pending → paid once Stripe says so (the success page)
+//   POST {action:"checkout", clinic, day, athlete_ids:[..]} → the same for siblings on the same day: one Checkout, one card
+//        entry, one line and one clinic_signups row per athlete (12/23/2026, Omar: "make sure they have the ability to add multiple kids")
+//   POST {action:"confirm", id}                 (the parent) → pending → paid once Stripe says so (the success page); every
+//        athlete paid in that same Checkout comes back in `names`
 //   POST {action:"list", clinic?}               (staff) → every sign-up, pending ones checked with Stripe first
 //   POST {action:"mark", id, status}            (staff) → refunded | canceled (refund in Stripe, then mark it here)
 // Deploy: supabase functions deploy clinic --no-verify-jwt --project-ref gpotwyuttkkygvxzktep --use-api
@@ -22,6 +25,8 @@ const TEST_ONLY = "omar@playbookmarketing.studio";
 const money = (c: number) => `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`;
 const appUrl = () => (Deno.env.get("APP_URL") || "https://app.valorsportsacademywa.com").replace(/\/$/, "");
 const fullName = (a: any) => [a?.first_name, a?.last_name].filter(Boolean).join(" ");
+const MAX_AT_ONCE = 4; // a login holds at most 4 athletes (fn family MAX_KIDS)
+const listNames = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 const IN_PROGRESS_MS = 35 * 60000; // a Stripe Checkout page holds a spot this long (sessions expire at 31 min here)
 
 async function clinicByKey(key: unknown): Promise<Clinic | null> {
@@ -111,7 +116,8 @@ Deno.serve(async (req) => {
       const c = await clinicByKey(body.clinic);
       if (!c) return bad("That clinic isn't open for sign-ups.", 404);
       const taken = await takenByDay(c);
-      return json({ key: c.key, title: c.title, blurb: c.blurb, days: c.days.map((d) => publicDay(d, taken[d.key] || 0)) });
+      // multi: this build takes several athletes in one checkout, so the page may offer it
+      return json({ key: c.key, title: c.title, blurb: c.blurb, multi: true, days: c.days.map((d) => publicDay(d, taken[d.key] || 0)) });
     }
 
     if (body.action === "list" || body.action === "mark") {
@@ -164,8 +170,17 @@ Deno.serve(async (req) => {
       const { data: s0 } = await admin.from("clinic_signups").select("*").eq("id", String(body.id || "")).maybeSingle();
       if (!s0 || s0.parent_id !== user.id) return bad("sign-up not found", 404);
       const s = await refresh(s0);
-      const { data: a } = await admin.from("athletes").select("first_name").eq("id", s.athlete_id).maybeSingle();
-      return json({ ...forFamily(s), first_name: a?.first_name || "", clinic_title: s.clinic_title });
+      // siblings paid in the same Checkout: move them to paid too (each sends its own staff alert) and name them all
+      let group = [s];
+      if (s0.stripe_checkout_session_id) {
+        const { data: sibs } = await admin.from("clinic_signups").select("*").eq("stripe_checkout_session_id", s0.stripe_checkout_session_id).eq("parent_id", user.id).neq("id", s0.id);
+        group = [s, ...(await Promise.all((sibs || []).map(refresh)))];
+      }
+      const paidOnes = group.filter((g) => g.status === s.status);
+      const { data: kids } = await admin.from("athletes").select("id, first_name").in("id", paidOnes.map((g) => g.athlete_id));
+      const first = new Map((kids || []).map((k) => [k.id, k.first_name || ""]));
+      const names = paidOnes.map((g) => first.get(g.athlete_id) || "").filter(Boolean);
+      return json({ ...forFamily(s), first_name: first.get(s.athlete_id) || "", names, total_cents: paidOnes.reduce((n, g) => n + g.amount_cents, 0), clinic_title: s.clinic_title });
     }
 
     if (body.action === "checkout") {
@@ -173,40 +188,50 @@ Deno.serve(async (req) => {
       const day = c?.days.find((d) => d.key === String(body.day || ""));
       if (!c || !day) return bad("That clinic day isn't available.", 404);
       if (!isOpen(day)) return bad("Sign-ups for that day are closed.", 409);
-      const athleteId = String(body.athlete_id || "");
-      const a = (await myAthletes(user.id)).find((k) => k.id === athleteId);
-      if (!a) return bad("not your athlete", 403);
-      const { data: have } = await admin.from("clinic_signups").select("id").eq("athlete_id", a.id).eq("day_key", day.key).eq("status", "paid").limit(1);
-      if (have?.length) return json({ already: true, id: have[0].id });
-      if (isFull(day, (await takenByDay(c))[day.key] || 0)) return bad("That day is full. Call or text Valor to get on the waitlist.", 409);
+      const wanted = [...new Set((Array.isArray(body.athlete_ids) && body.athlete_ids.length ? body.athlete_ids : [body.athlete_id]).map((x) => String(x || "")).filter(Boolean))];
+      if (!wanted.length) return bad("pick an athlete", 400);
+      if (wanted.length > MAX_AT_ONCE) return bad(`Sign up at most ${MAX_AT_ONCE} athletes at a time.`, 400);
+      const mineNow = await myAthletes(user.id);
+      const kids = wanted.map((id) => mineNow.find((k) => k.id === id));
+      if (kids.some((k) => !k)) return bad("not your athlete", 403);
+      const { data: have } = await admin.from("clinic_signups").select("id, athlete_id").in("athlete_id", wanted).eq("day_key", day.key).eq("status", "paid");
+      if (have?.length) return json({ already: true, id: have[0].id, athlete_ids: have.map((h) => h.athlete_id) });
+      // every athlete in this checkout needs a spot: full when the last one wouldn't fit
+      const takenNow = (await takenByDay(c))[day.key] || 0;
+      if (isFull(day, takenNow + kids.length - 1)) return bad(isFull(day, takenNow) ? "That day is full. Call or text Valor to get on the waitlist." : "There aren't enough spots left that day for everyone you picked. Call or text Valor.", 409);
       // a few unpaid tries are fine; a pile of them is not
       const { count } = await admin.from("clinic_signups").select("id", { count: "exact", head: true }).eq("parent_id", user.id).eq("status", "pending").gte("created_at", new Date(Date.now() - 3600000).toISOString());
-      if ((count || 0) >= 8) return bad("Too many tries in a row. Wait a bit, or call Valor.", 429);
+      if ((count || 0) >= 8 * MAX_AT_ONCE) return bad("Too many tries in a row. Wait a bit, or call Valor.", 429);
       const key = Deno.env.get("STRIPE_SECRET_KEY");
       if (!key) return json({ configured: false });
 
-      const { data: s, error } = await admin.from("clinic_signups").insert({
+      const { data: rows, error } = await admin.from("clinic_signups").insert(kids.map((a: any) => ({
         clinic_key: c.key, clinic_title: c.title, day_key: day.key, day_label: dayLabel(day),
         athlete_id: a.id, parent_id: user.id, amount_cents: day.amount_cents,
-      }).select("*").single();
-      if (error) return bad(error.message, 500);
+      }))).select("*");
+      if (error || !rows?.length) return bad(error?.message || "could not save the sign-up", 500);
+      const byAthlete = new Map(rows.map((r: any) => [r.athlete_id, r]));
+      const first = byAthlete.get(kids[0]!.id) || rows[0];
+      const rowIds = rows.map((r: any) => r.id);
       const origin = appOrigin(req);
-      const meta = { clinic_signup_id: s.id, kind: "clinic", clinic: c.key, day: day.key, athlete_id: a.id };
+      const who = listNames(kids.map((a: any) => fullName(a)));
+      // clinic_signup_id stays the first row (what older tooling reads); clinic_signup_ids lists every row in this payment
+      const meta = { clinic_signup_id: first.id, clinic_signup_ids: rowIds.join(","), kind: "clinic", clinic: c.key, day: day.key, athlete_id: kids[0]!.id, athletes: String(kids.length) };
       try {
         const session = await stripeClient().checkout.sessions.create({
           mode: "payment",
           customer_email: user.email || undefined,
-          line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: day.amount_cents, product_data: { name: `Valor Sports Academy: ${c.title}`, description: `${fullName(a)} · ${dayLabel(day)}` } } }],
+          line_items: kids.map((a: any) => ({ quantity: 1, price_data: { currency: "usd", unit_amount: day.amount_cents, product_data: { name: `Valor Sports Academy: ${c.title}`, description: `${fullName(a)} · ${dayLabel(day)}` } } })),
           metadata: meta,
-          payment_intent_data: { metadata: meta, description: `${c.title} · ${fullName(a)} · ${dayLabel(day)}` },
+          payment_intent_data: { metadata: meta, description: `${c.title} · ${who} · ${dayLabel(day)}`.slice(0, 900) },
           expires_at: Math.floor(Date.now() / 1000) + 31 * 60, // Stripe's minimum is 30 minutes
-          success_url: `${origin}/clinic/${encodeURIComponent(c.key)}?done=${s.id}`,
+          success_url: `${origin}/clinic/${encodeURIComponent(c.key)}?done=${first.id}`,
           cancel_url: `${origin}/clinic/${encodeURIComponent(c.key)}?day=${encodeURIComponent(day.key)}&canceled=1`,
         });
-        await admin.from("clinic_signups").update({ stripe_checkout_session_id: session.id }).eq("id", s.id);
-        return json({ configured: true, url: session.url, id: s.id });
+        await admin.from("clinic_signups").update({ stripe_checkout_session_id: session.id }).in("id", rowIds);
+        return json({ configured: true, url: session.url, id: first.id, ids: rowIds, total_cents: day.amount_cents * kids.length });
       } catch (e) {
-        await admin.from("clinic_signups").update({ status: "canceled", updated_at: new Date().toISOString() }).eq("id", s.id);
+        await admin.from("clinic_signups").update({ status: "canceled", updated_at: new Date().toISOString() }).in("id", rowIds);
         return bad(`Stripe error: ${(e as Error).message}`, 502);
       }
     }
