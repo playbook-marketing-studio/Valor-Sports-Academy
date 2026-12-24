@@ -59,9 +59,10 @@ export default function GetStarted({ onAdded, promo = '', copy = null }) {
   return <WhoIsTraining onAdded={onAdded} promo={promo} copy={copy} />;
 }
 
-/** copy (the clinic page, 12/14): { title, blurb, cta } in place of the plan wording. */
-export function WhoIsTraining({ onAdded, promo = '', copy = null }) {
-  const [role, setRole] = useState('');
+/** copy (the clinic page, 12/14): { title, blurb, cta } in place of the plan wording.
+ *  fixedRole (12/23, a parent adding a brother or sister from Home): skips the "I'm the athlete / I'm a parent" step. */
+export function WhoIsTraining({ onAdded, promo = '', copy = null, fixedRole = '', onCancel = null }) {
+  const [role, setRole] = useState(fixedRole);
   const [f, setF] = useState({ first_name: '', last_name: '', age: '', sport: '', phone: '', parent_name: '', parent_phone: '' });
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -86,12 +87,12 @@ export function WhoIsTraining({ onAdded, promo = '', copy = null }) {
         <p className="mt-1 text-sm text-muted-foreground">{copy?.blurb || 'Add your athlete to pick a plan and pay right here. New to Valor? Your first assessment is free.'}</p>
         {promo && <p className="mt-2 text-sm font-semibold text-primary">{promo}</p>}
       </div>
-      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Who is signing up">
+      {!fixedRole && <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Who is signing up">
         {[['athlete', "I'm the athlete"], ['parent', "I'm a parent"]].map(([k, l]) => (
           <button key={k} type="button" role="radio" aria-checked={role === k} onClick={() => setRole(k)}
             className={cn('min-h-[48px] rounded-full border px-4 text-sm font-semibold transition', role === k ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-background hover:border-primary/60')}>{l}</button>
         ))}
-      </div>
+      </div>}
       {role && (
         <form onSubmit={submit} className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
@@ -111,6 +112,7 @@ export function WhoIsTraining({ onAdded, promo = '', copy = null }) {
             </div>
           )}
           <Button type="submit" className="w-full" disabled={busy || !f.first_name.trim()}>{busy ? 'One moment…' : (copy?.cta || 'Next: pick a plan')}</Button>
+          {onCancel && <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={onCancel}>Cancel</Button>}
         </form>
       )}
       {!copy && <p className="text-xs text-muted-foreground">Want to try it first? <a href={SITE_ASSESSMENT_URL} className="font-medium text-primary hover:underline">Book a free assessment</a>. Questions? Email <span className="font-medium text-foreground">{VALOR_EMAIL}</span>.</p>}

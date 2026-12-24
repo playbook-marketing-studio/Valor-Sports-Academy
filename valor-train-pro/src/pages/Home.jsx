@@ -5,7 +5,7 @@ import { loadSettings, DEFAULT_METRICS, countsAsEnrollment, classesLeft, enrolle
 import { supabase } from '@/api/supabaseClient';
 import EnrollButton from '@/components/EnrollButton';
 import { currentSub, isMonthlyItem, suggestedPlanKey, firstMonthNote, monthlyFor } from '@/lib/autopay';
-import GetStarted from '@/components/GetStarted';
+import GetStarted, { WhoIsTraining } from '@/components/GetStarted';
 import { SITE_ASSESSMENT_URL } from '@/lib/valor';
 import AthleteForm from '@/components/AthleteForm';
 import { AlertTriangle, Pencil } from 'lucide-react';
@@ -18,7 +18,7 @@ import { MessageCircle } from 'lucide-react';
 import { todayPT } from '@/lib/dates';
 import { useQueryClient } from '@tanstack/react-query';
 import { WaiverBanner } from '@/components/RequireWaiver';
-import { Gift, Plus } from 'lucide-react';
+import { Gift, Plus, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { giftItem, oneTimeItems, pendingCode, promoLine } from '@/lib/gifts';
 import { money } from '@/lib/autopay';
@@ -44,6 +44,7 @@ export default function Home() {
   const [inClass, setInClass] = useState(new Set()); // enrolled via a program, even without a pack in the app
   useEffect(() => { enrolledIds(athletes.map((a) => a.id)).then(setInClass); }, [athletes]);
   const [editing, setEditing] = useState(null);
+  const [addingKid, setAddingKid] = useState(false); // a parent adding a brother or sister (Corey 12/23/2026)
   const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(true);
 
@@ -126,6 +127,8 @@ export default function Home() {
   // 12/14/2026 (Omar: two places to pay for one kid was confusing): a kid listed in "Set up your monthly plan" gets
   // no second picker on their own card, just a pointer up to it.
   const pickAbove = (a) => showPlanCard && needsPlan.some((x) => x.id === a.id);
+  // a parent login with room for another kid (fn family caps a login at 4); an athlete's own login adds nobody
+  const canAddKid = !viewAs.isActive && !loading && user?.role !== 'admin' && athletes.length > 0 && athletes.length < 4 && !athletes.some((a) => a.user_id && a.user_id === user?.id);
   const toPlanCard = () => document.getElementById('pick-plan')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
 
@@ -303,6 +306,18 @@ export default function Home() {
       {!viewAs.isActive && user?.role !== 'admin' && !loading && (
         <p className="text-center text-xs text-muted-foreground">Have a gift code? <Link to="/gift" className="font-medium text-primary hover:underline">Redeem it</Link> · Questions? Email <span className="font-medium text-foreground">{VALOR_EMAIL}</span></p>
       )}
+
+      {/* A parent adds a brother or sister on their own (Corey 12/23/2026: "are they able to add siblings on their side or just admin?").
+          Same fn family add_athlete as "Who's training?" (4 athletes a login, coaches get the sign-up alert). Not for an athlete's own login. */}
+      {canAddKid && (addingKid ? (
+        <div id="add-athlete" className="scroll-mt-24">
+          <WhoIsTraining fixedRole="parent" onCancel={() => setAddingKid(false)}
+            copy={{ title: 'Add another athlete', blurb: 'Add a brother or sister to this login. Each athlete gets their own plan, and you pick it right after.', cta: 'Add athlete' }}
+            onAdded={() => { setAddingKid(false); setReload((n) => n + 1); qc.invalidateQueries({ queryKey: ['waiver-mine'] }); toast({ title: 'Added', description: 'Now pick their plan at the top of this page.' }); document.getElementById('vtp-main')?.scrollTo({ top: 0, behavior: 'smooth' }); }} />
+        </div>
+      ) : (
+        <Button variant="outline" className="w-full gap-2" onClick={() => setAddingKid(true)}><UserPlus className="h-4 w-4" /> Add another athlete</Button>
+      ))}
 
       <AthleteForm open={!!editing} onOpenChange={(o) => !o && setEditing(null)} mode="parent_edit" athlete={editing} onSaved={() => setReload((n) => n + 1)} />
 
